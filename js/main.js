@@ -1,0 +1,587 @@
+/* PolyHex — shell, routing, header, search, notifications and the local session. */
+(function () {
+  'use strict';
+  const PH = (window.PH = window.PH || {});
+  const U = PH.util;
+
+  let currentRoute = { name: 'home', id: null, anchor: null };
+  let lastInteraction = Date.now();
+  let activityTimer = null;
+  let clockTimer = null;
+  let reminderTimer = null;
+  const firedReminders = new Set();
+
+  const ROUTES = ['home', 'challenges', 'notes', 'calendar', 'analysis', 'cashflow', 'challenge', 'history'];
+
+  function parseHash() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '');
+    const [pathPart, anchor] = raw.split('#');
+    const parts = (pathPart || 'home').split('/').filter(Boolean);
+    let name = parts[0] || 'home';
+    if (ROUTES.indexOf(name) === -1) name = 'home';
+    return { name: name, id: parts[1] || null, anchor: anchor || null };
+  }
+
+  function go(route, anchor) {
+    const hash = '#/' + route + (anchor ? '#' + anchor : '');
+    if (location.hash === hash) renderRoute();
+    else location.hash = hash;
+  }
+
+  /* ------------------------------- session UI ------------------------------- */
+  function showWelcome() {
+    const app = document.getElementById('app');
+    const welcome = document.getElementById('welcome');
+    app.hidden = true;
+    welcome.hidden = false;
+    const profiles = PH.store.profiles();
+    welcome.innerHTML =
+      '<div class="welcome-card">' +
+        '<div class="welcome-brand"><span class="brand-mark" data-brand-mark></span><div><div class="brand-name">PolyHex</div><div class="brand-sub">Build better habits</div></div></div>' +
+        '<h1>Build better habits.</h1>' +
+        '<p>A calm workspace for challenges, journals, notes and the numbers behind your days. Monochrome until you choose a colour.</p>' +
+        '<div class="field mt-4"><label for="welcome-name">What should we call you?</label>' +
+          '<input class="input" id="welcome-name" maxlength="40" placeholder="Your name" autocomplete="off" autofocus></div>' +
+        '<button class="btn primary block lg" data-create-workspace>Enter your workspace</button>' +
+        (profiles.length
+          ? '<div class="profile-list">' + profiles.map(function (profile) {
+              const account = (function () { try { return JSON.parse(localStorage.getItem('polyhex.account.v1.' + profile.id) || 'null'); } catch (e) { return null; } })();
+              const challenges = account ? (account.challenges || []).length : 0;
+              return '<button class="profile-pick" data-profile="' + profile.id + '">' +
+                '<span class="avatar">' + U.escapeHTML(U.initials(profile.name)) + '</span>' +
+                '<span class="grow">' + U.escapeHTML(profile.name) + '<span class="tiny">' + challenges + ' challenges on record</span></span>' +
+                PH.icon('chevron-right', 'ico-sm') +
+              '</button>';
+            }).join('') + '</div>'
+          : '') +
+        '<p class="welcome-foot">This build keeps each workspace in this browser. Notes, journals and archives are written as real files to the folder you choose. No account server is involved, and nothing is uploaded.</p>' +
+      '</div>';
+    PH.hydrateIcons(welcome);
+
+    const nameInput = welcome.querySelector('#welcome-name');
+    const create = function () {
+      const name = nameInput.value.trim();
+      if (!name) { nameInput.focus(); PH.ui.toast('Add a name for this workspace.', 'err'); return; }
+      PH.store.createProfile(name);
+      location.reload();
+    };
+    welcome.querySelector('[data-create-workspace]').onclick = create;
+    nameInput.addEventListener('keydown', function (event) { if (event.key === 'Enter') create(); });
+    welcome.querySelectorAll('[data-profile]').forEach(function (btn) {
+      btn.onclick = function () { PH.store.signIn(btn.dataset.profile); location.reload(); };
+    });
+  }
+
+  function renderProfileChip() {
+    const profile = PH.state.profile || {};
+    const avatar = document.getElementById('profile-avatar');
+    const name = document.getElementById('profile-name');
+    if (avatar) {
+      const image = PH.media.src(profile.avatarImageId);
+      avatar.innerHTML = image ? '<img src="' + image + '" alt="">' : U.escapeHTML(U.initials(profile.name));
+    }
+    if (name) name.textContent = profile.name || 'You';
+  }
+
+  function openProfileModal() {
+    const profile = PH.state.profile || {};
+    const image = PH.media.src(profile.avatarImageId);
+    PH.ui.openModal({
+      title: 'Profile',
+      subtitle: 'This profile lives on this browser. Its data is yours to export.',
+      body:
+        '<div class="flex" style="gap:14px;margin-bottom:16px">' +
+          '<span class="avatar" id="profile-modal-avatar" style="width:56px;height:56px;font-size:22px">' + (image ? '<img src="' + image + '" alt="">' : U.escapeHTML(U.initials(profile.name))) + '</span>' +
+          '<div><strong>' + U.escapeHTML(profile.name) + '</strong><p class="tiny muted mt-1">' + (PH.store.historyChallenges().length) + ' finished challenges · ' + (PH.state.journals || []).length + ' journals</p></div>' +
+        '</div>' +
+        '<div class="field"><label for="profile-name-input">Name</label><input class="input" id="profile-name-input" value="' + U.escapeHTML(profile.name) + '" maxlength="40"></div>' +
+        '<div class="field"><label for="profile-avatar-file">Avatar</label><input type="file" id="profile-avatar-file" accept="image/*" class="input" style="padding:7px"></div>' +
+        '<p class="hint">Log out returns to the welcome screen. Nothing is deleted.</p>',
+      actions: [
+        { label: 'Log out', kind: 'ghost', onClick: async function () {
+          const confirmed = await PH.ui.confirm({ title: 'Log out of this workspace?', message: 'Your data stays on this device. You can continue as ' + profile.name + ' any time.', confirmLabel: 'Log out' });
+          if (!confirmed) return false;
+          PH.store.signOut();
+          location.reload();
+        } },
+        { label: 'Save profile', kind: 'primary', onClick: async function (el) {
+          const name = el.querySelector('#profile-name-input').value.trim();
+          if (!name) { PH.ui.toast('Name cannot be empty.', 'err'); return false; }
+          const file = el.querySelector('#profile-avatar-file').files[0];
+          let avatarImageId = profile.avatarImageId;
+          if (file) avatarImageId = (await PH.media.put(file)).id;
+          PH.store.updateProfile({ name: name, avatarImageId: avatarImageId });
+          renderProfileChip();
+          PH.refresh();
+          PH.ui.toast('Profile saved', 'ok');
+        } },
+      ],
+      onMount: function (el) {
+        el.querySelector('#profile-avatar-file').addEventListener('change', async function (event) {
+          const file = event.target.files[0];
+          if (!file) return;
+          const media = await PH.media.put(file);
+          const target = el.querySelector('#profile-modal-avatar');
+          if (target) target.innerHTML = '<img src="' + media.dataUrl + '" alt="">';
+        });
+      },
+    });
+  }
+
+  /* --------------------------------- topbar -------------------------------- */
+  function ongoingCount() {
+    return PH.store.activeChallenges().length;
+  }
+
+  function topbarHtml(route) {
+    const showChallengeHeader = ['challenges', 'challenge', 'history'].indexOf(route.name) !== -1;
+    const count = ongoingCount();
+    const unread = PH.store.notifications().some(function (item) { return item.unread; });
+    let left = '';
+    if (showChallengeHeader) {
+      left += '<button class="btn outline sm" data-top="history">' + PH.icon('history', 'ico-sm') + '<span class="msg-mobile-hidden">Challenge History</span></button>';
+      left += '<button class="pill ' + (count ? '' : 'none') + '" data-top="pill" title="' + (count ? 'You have ' + count + ' active challenge' + (count === 1 ? '' : 's') + '.' : 'No active challenges. Start one.') + '">' +
+        '<span class="dot ' + (count ? 'green' : '') + '"></span>' +
+        (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges') +
+      '</button>';
+    }
+    if (route.name === 'calendar') {
+      left += '<span class="chip" data-live-clock>' + U.clockLabel(new Date()) + '</span>';
+      left += '<button class="pill ' + (count ? '' : 'none') + '" data-top="pill"><span class="dot ' + (count ? 'green' : '') + '"></span>' + (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges') + '</button>';
+    }
+    return '<div class="topbar-left">' + left + '</div>' +
+      '<div class="topbar-right">' +
+        '<label class="search">' + PH.icon('search') + '<input id="global-search" readonly placeholder="Search…" aria-label="Search PolyHex" /></label>' +
+        '<button class="icon-btn ' + (unread ? 'has-dot' : '') + '" data-top="bell" aria-label="Notifications">' + PH.icon('bell') + '</button>' +
+        '<button class="icon-btn" data-top="gear" aria-label="Page settings">' + PH.icon('gear') + '</button>' +
+      '</div>';
+  }
+
+  function bindTopbar(route) {
+    const topbar = document.getElementById('topbar');
+    topbar.querySelector('[data-top="history"]') &&
+      (topbar.querySelector('[data-top="history"]').onclick = function () { go('history'); });
+    const pill = topbar.querySelector('[data-top="pill"]');
+    if (pill) pill.onclick = function () {
+      if (ongoingCount()) go('challenges');
+      else {
+        if (!PH.storage.state().ready) PH.settings.openStorageSetup();
+        else PH.pages.challenges.openEditor(null);
+      }
+    };
+    const search = topbar.querySelector('#global-search');
+    if (search) {
+      search.onclick = openSearchModal;
+      search.onfocus = openSearchModal;
+    }
+    const searchLabel = topbar.querySelector('.search');
+    if (searchLabel) searchLabel.onclick = openSearchModal;
+    const bell = topbar.querySelector('[data-top="bell"]');
+    if (bell) bell.onclick = function () { openNotifications(bell); };
+    const gear = topbar.querySelector('[data-top="gear"]');
+    if (gear) gear.onclick = function () {
+      if (route.name === 'home' || route.name === 'challenges') PH.settings.pageSettingsHome(gear, route.name);
+      else if (route.name === 'analysis') PH.pages.analysis.pageSettings(gear);
+      else PH.settings.openSettings();
+    };
+  }
+
+  function openNotifications(anchor) {
+    const items = PH.store.notifications();
+    PH.ui.popover({
+      anchor: anchor,
+      html: '<h4>Notifications</h4>' +
+        items.map(function (item) {
+          return '<button class="pop-row" data-notif="' + U.escapeHTML(item.key) + '" data-route="' + U.escapeHTML(item.route) + '" style="width:100%;text-align:left;align-items:flex-start">' +
+            '<span class="dot ' + (item.kind === 'streak' ? 'orange' : item.unread ? 'accent' : '') + '" style="margin-top:5px"></span>' +
+            '<span style="flex:1"><strong style="font-weight:500;display:block">' + U.escapeHTML(item.title) + '</strong>' +
+            '<span class="tiny muted">' + U.escapeHTML(item.body) + '</span></span></button>';
+        }).join('') +
+        '<div class="pop-foot"><button class="link-btn" data-notif-read>Mark all read</button></div>',
+      onMount: function (pop) {
+        pop.querySelectorAll('[data-notif]').forEach(function (btn) {
+          btn.onclick = function () {
+            PH.ui.closePopover();
+            location.hash = '#/' + btn.dataset.route;
+            if (location.hash === '#/' + btn.dataset.route) renderRoute();
+          };
+        });
+        pop.querySelector('[data-notif-read]').onclick = function () {
+          PH.store.markAlertsRead();
+          PH.ui.closePopover();
+          renderTopbar(currentRoute);
+        };
+      },
+    });
+  }
+
+  /* -------------------------------- search --------------------------------- */
+  function openSearchModal() {
+    const results = [];
+    results.push({ group: 'Pages', items: [
+      { title: 'Home', meta: 'Dashboard and challenges', route: 'home' },
+      { title: 'Challenges', meta: 'Start, track, finish', route: 'challenges' },
+      { title: 'Poly Notes', meta: 'The vault and graph', route: 'notes' },
+      { title: 'Calendar', meta: 'Journals and analysis', route: 'calendar' },
+      { title: 'Analysis', meta: 'Mind, Body, Soul', route: 'analysis' },
+      { title: 'Cash Flow', meta: 'Coming soon', route: 'cashflow' },
+    ] });
+    const challenges = PH.state.challenges.map(function (challenge) {
+      return {
+        title: challenge.title,
+        meta: PH.store.TYPE_LABELS[challenge.type] + ' · ' + (challenge.status === 'active' ? 'active' : challenge.status),
+        route: 'challenge/' + challenge.id,
+        kind: 'challenge',
+      };
+    });
+    if (challenges.length) results.push({ group: 'Challenges', items: challenges });
+    const notes = ((PH.state.notes || {}).index || []).slice(0, 40).map(function (note) {
+      return { title: note.title, meta: note.path.replace('Poly Notes/', ''), route: 'notes', notePath: note.path, kind: 'note' };
+    });
+    if (notes.length) results.push({ group: 'Notes', items: notes });
+    const journals = (PH.state.journals || []).slice(0, 20).map(function (journal) {
+      return { title: journal.title || 'Journal', meta: U.fmtDate(journal.date, 'month-day-year'), route: 'calendar', journalDate: journal.date };
+    });
+    if (journals.length) results.push({ group: 'Journals', items: journals });
+    const links = [];
+    (PH.state.quickLinks || []).forEach(function (link) { links.push({ title: link.name, meta: U.hostOf(link.url), url: link.url }); });
+    (PH.state.shortcutCategories || []).forEach(function (category) {
+      category.links.forEach(function (link) { links.push({ title: link.name, meta: category.name, url: link.url }); });
+    });
+    if (links.length) results.push({ group: 'Shortcuts', items: links });
+
+    const modal = PH.ui.openModal({
+      title: 'Search',
+      subtitle: 'Pages, challenges, notes, journals and shortcuts.',
+      body: '<div class="field"><label for="search-all">Search PolyHex</label><input class="input" id="search-all" placeholder="Type to filter…" autofocus></div><div id="search-all-results"></div>',
+      actions: [{ label: 'Close', kind: 'ghost' }],
+      size: 'wide',
+    });
+    const input = modal.el.querySelector('#search-all');
+    const list = modal.el.querySelector('#search-all-results');
+
+    function render() {
+      const query = input.value.trim().toLowerCase();
+      let html = '';
+      let total = 0;
+      results.forEach(function (group) {
+        const items = group.items.filter(function (item) {
+          return !query || item.title.toLowerCase().indexOf(query) !== -1 || String(item.meta || '').toLowerCase().indexOf(query) !== -1;
+        }).slice(0, 6);
+        if (!items.length) return;
+        total += items.length;
+        html += '<div class="eyebrow" style="margin:12px 0 6px">' + group.group + '</div><div class="journal-list">' +
+          items.map(function (item, index) {
+            return '<button class="journal-row" data-result="' + group.group + ':' + index + '"><span class="jtitle">' + U.escapeHTML(item.title) + '</span>' +
+              '<span class="jdate">' + U.escapeHTML(item.meta || '') + '</span></button>';
+          }).join('') + '</div>';
+        group.items.forEach(function (item) { item._visible = items.indexOf(item) !== -1; });
+      });
+      if (!html) html = '<p class="tiny muted mt-3">Nothing matches that.</p>';
+      list.innerHTML = html;
+      list.querySelectorAll('[data-result]').forEach(function (btn) {
+        btn.onclick = function () {
+          const value = btn.dataset.result;
+          const groupName = value.slice(0, value.lastIndexOf(':'));
+          const index = Number(value.slice(value.lastIndexOf(':') + 1));
+          const group = results.find(function (g) { return g.group === groupName; });
+          const filtered = group.items.filter(function (item) {
+            return !query || item.title.toLowerCase().indexOf(query) !== -1 || String(item.meta || '').toLowerCase().indexOf(query) !== -1;
+          });
+          activate(filtered[index]);
+        };
+      });
+    }
+
+    function activate(item) {
+      if (!item) return;
+      modal.close();
+      if (item.url) { PH.ui.openExternal(item.url); return; }
+      if (item.notePath) {
+        PH.state.notes.view = 'note';
+        PH.state.notes.openPath = item.notePath;
+        PH.store.saveNow();
+        go('notes');
+        return;
+      }
+      if (item.journalDate) {
+        PH.pages.calendar.showMonth(new Date(item.journalDate + 'T00:00').getFullYear(), new Date(item.journalDate + 'T00:00').getMonth());
+        go('calendar');
+        setTimeout(function () { PH.pages.calendar.openDayModal(item.journalDate); }, 250);
+        return;
+      }
+      if (item.route && item.route.indexOf('journals') === 0) { go('journal'); return; }
+      if (item.route && item.route.indexOf('challenge/') === 0) { location.hash = '#/' + item.route; if (currentRoute.name === 'challenge') renderRoute(); return; }
+      if (item.route) go(item.route);
+    }
+
+    input.addEventListener('input', render);
+    render();
+  }
+
+  /* ------------------------------- scrolling -------------------------------- */
+  function viewScroll() {
+    const view = document.getElementById('view');
+    return view ? view.scrollTop : 0;
+  }
+
+  function scrollToId(container, id, offset) {
+    const target = container.querySelector('#' + id);
+    if (!target) return;
+    const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - (offset || 0);
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+
+  PH.scrollToId = scrollToId;
+
+  /* ------------------------------- render ---------------------------------- */
+  function renderTopbar(route) {
+    const topbar = document.getElementById('topbar');
+    topbar.innerHTML = topbarHtml(route);
+    bindTopbar(route);
+  }
+
+  function teardownRoute(name) {
+    if (name === 'analysis' && PH.pages.analysis) PH.pages.analysis.teardown();
+  }
+
+  function renderRoute() {
+    if (!PH.state.profile) return;
+    if (!document.getElementById('app').hidden) {
+      const next = parseHash();
+      if (next.name !== currentRoute.name) teardownRoute(currentRoute.name);
+      currentRoute = next;
+    }
+    const route = currentRoute;
+    const view = document.getElementById('view');
+    const topbar = document.getElementById('topbar');
+
+    document.querySelectorAll('.nav-item[data-route]').forEach(function (item) {
+      const target = item.dataset.route;
+      let active = false;
+      if (target === 'home') active = route.name === 'home';
+      else if (target === 'challenges') active = route.name === 'challenges' || route.name === 'challenge' || route.name === 'history';
+      else active = route.name === target;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-current', active ? 'page' : 'false');
+    });
+    const navCount = document.getElementById('nav-challenge-count');
+    if (navCount) navCount.textContent = ongoingCount() || '';
+
+    if (route.name === 'notes') {
+      topbar.hidden = true;
+      view.classList.add('flush');
+    } else {
+      topbar.hidden = false;
+      view.classList.remove('flush');
+      renderTopbar(route);
+    }
+
+    view.innerHTML = '';
+    switch (route.name) {
+      case 'notes':
+        PH.pages.notes.render(view);
+        break;
+      case 'calendar':
+        PH.pages.calendar.render(view);
+        break;
+      case 'analysis':
+        PH.pages.analysis.render(view);
+        break;
+      case 'cashflow':
+        PH.pages.cashflow.render(view);
+        break;
+      case 'history':
+        if (route.id) PH.pages.history.renderPage(view, route.id);
+        else PH.pages.history.render(view);
+        break;
+      case 'challenge':
+        PH.pages.challenges.renderPage(view, route.id);
+        break;
+      case 'challenges':
+        PH.pages.challenges.render(view);
+        break;
+      case 'home':
+      default:
+        PH.pages.home.render(view);
+        break;
+    }
+
+    if (route.anchor) {
+      setTimeout(function () { scrollToId(view, route.anchor, 12); }, 60);
+    } else {
+      view.scrollTop = 0;
+    }
+  }
+
+  function refresh() {
+    if (!PH.state.profile) return;
+    const scrollTop = viewScroll();
+    renderRoute();
+    if (currentRoute.name !== 'notes') {
+      const view = document.getElementById('view');
+      if (view) view.scrollTop = scrollTop;
+    }
+  }
+
+  /* ------------------------------- activity -------------------------------- */
+  function startActivity() {
+    clearInterval(activityTimer);
+    activityTimer = setInterval(function () {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastInteraction > 120000) return;
+      PH.store.addActiveSeconds(10);
+    }, 10000);
+    ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (eventName) {
+      window.addEventListener(eventName, function () { lastInteraction = Date.now(); }, { passive: true });
+    });
+    clearInterval(clockTimer);
+    clockTimer = setInterval(function () {
+      document.querySelectorAll('[data-live-clock]').forEach(function (node) { node.textContent = U.clockLabel(new Date()); });
+    }, 15000);
+    clearInterval(reminderTimer);
+    reminderTimer = setInterval(checkReminderNotifications, 60000);
+  }
+
+  function checkReminderNotifications() {
+    if (!PH.state.reminders) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const now = new Date();
+    PH.state.reminders.forEach(function (reminder) {
+      if (!reminder.notify) return;
+      const todayKey = U.dateKey(now);
+      let due = null;
+      const base = reminder.date;
+      if (!base) return;
+      const dueForDate = function (dateKey) {
+        const [hours, minutes] = String(reminder.time || '09:00').split(':').map(Number);
+        return new Date(dateKey + 'T' + U.pad(hours) + ':' + U.pad(minutes) + ':00');
+      };
+      if (base === todayKey) due = dueForDate(todayKey);
+      else if (reminder.repeat === 'daily' && base <= todayKey) due = dueForDate(todayKey);
+      else if (reminder.repeat === 'weekly' && U.parseKey(base).getDay() === now.getDay() && base <= todayKey) due = dueForDate(todayKey);
+      if (!due) return;
+      const diff = now - due;
+      const key = reminder.id + ':' + todayKey + ':' + reminder.time;
+      if (diff >= 0 && diff < 90000 && !firedReminders.has(key)) {
+        firedReminders.add(key);
+        try {
+          new Notification(reminder.title, { body: 'PolyHex reminder', tag: key });
+        } catch (e) { /* notifications can be blocked */ }
+      }
+    });
+  }
+
+  /* --------------------------------- boot ---------------------------------- */
+  async function boot() {
+    document.getElementById('app').hidden = true;
+    document.getElementById('welcome').hidden = true;
+    PH.hydrateIcons(document);
+    PH.theme.apply(null, null);
+
+    await PH.media.hydrate();
+    await PH.storage.init();
+
+    const session = PH.store.sessionId();
+    const profile = PH.store.profiles().find(function (p) { return p.id === session; });
+    if (!session || !profile) {
+      showWelcome();
+      return;
+    }
+
+    PH.store.load();
+    PH.theme.apply(PH.state.theme.accent, PH.state.theme.wallpaper);
+    document.getElementById('app').hidden = false;
+    document.getElementById('welcome').hidden = true;
+    PH.store.touchToday();
+    renderProfileChip();
+    PH.scoring.refreshStreakNotice();
+    PH.pages.challenges.reconcile();
+    renderRoute();
+    startActivity();
+
+    window.addEventListener('hashchange', function () { renderRoute(); });
+
+    document.querySelectorAll('.nav-item[data-route]').forEach(function (item) {
+      if (item.dataset.act) return;
+      item.addEventListener('click', function () {
+        const target = item.dataset.route;
+        if (target === 'home') go('home');
+        else go(target);
+      });
+    });
+    document.querySelectorAll('.nav-item[data-act]').forEach(function (item) {
+      const action = item.dataset.act;
+      if (action === 'settings') item.onclick = function () { PH.settings.openSettings(); };
+      if (action === 'logout') item.onclick = function () {
+        PH.ui.confirm({ title: 'Log out of this workspace?', message: 'Your data stays on this device.', confirmLabel: 'Log out' }).then(function (ok) {
+          if (!ok) return;
+          PH.store.signOut();
+          location.reload();
+        });
+      };
+    });
+    document.querySelectorAll('[data-route]').forEach(function (node) {
+      if (node.classList.contains('nav-item') && !node.dataset.act) return;
+      if (node.dataset.route === 'home' && node.classList.contains('brand')) {
+        node.onclick = function () { go('home'); };
+      }
+    });
+    document.getElementById('profile-chip').onclick = openProfileModal;
+
+    document.addEventListener('keydown', function (event) {
+      const meta = event.ctrlKey || event.metaKey;
+      if (meta && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (document.getElementById('app').hidden) return;
+        openSearchModal();
+      }
+      if (meta && event.shiftKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        if (document.getElementById('app').hidden) return;
+        PH.pages.notes.openDraft();
+      }
+    });
+
+    PH.store.subscribe(function () {
+      const navCount = document.getElementById('nav-challenge-count');
+      if (navCount) navCount.textContent = ongoingCount() || '';
+    });
+
+    // keep the pill and the bell honest while the app stays open
+    setInterval(function () {
+      if (document.getElementById('app').hidden) return;
+      const topbar = document.getElementById('topbar');
+      if (!topbar || topbar.hidden) return;
+      const pill = topbar.querySelector('[data-top="pill"]');
+      if (pill) {
+        const count = ongoingCount();
+        pill.classList.toggle('none', !count);
+        pill.innerHTML = '<span class="dot ' + (count ? 'green' : '') + '"></span>' +
+          (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges');
+      }
+      const bell = topbar.querySelector('[data-top="bell"]');
+      if (bell) {
+        const unread = PH.store.notifications().some(function (item) { return item.unread; });
+        bell.classList.toggle('has-dot', unread);
+      }
+    }, 30000);
+  }
+
+  PH.go = go;
+  PH.refresh = refresh;
+
+  /* Installable PWA: the offline shell is optional, never a reason to fail boot. */
+  function registerWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+    navigator.serviceWorker.register('sw.js').catch(function (error) {
+      console.warn('[polyhex] offline shell unavailable', error);
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    boot();
+    window.addEventListener('load', registerWorker);
+  });
+})();

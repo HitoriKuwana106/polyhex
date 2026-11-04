@@ -1,0 +1,467 @@
+/* PolyHex — the Settings drawer, Customize theme and Local Storage Configuration. */
+(function () {
+  'use strict';
+  const PH = (window.PH = window.PH || {});
+  const U = PH.util;
+
+  const WALLPAPERS = [
+    { id: 'none', label: 'None', value: null },
+    { id: 'night', label: 'Night', value: 'linear-gradient(150deg, #09080f 0%, #14111f 55%, #221a30 100%)' },
+    { id: 'slate', label: 'Slate', value: 'linear-gradient(150deg, #090a0d 0%, #12161c 60%, #1d242c 100%)' },
+    { id: 'ember', label: 'Ember', value: 'linear-gradient(150deg, #0d0908 0%, #1b1210 55%, #2b1a15 100%)' },
+  ];
+
+  let draft = null;
+  let stats = null;
+  let storageSubscribed = false;
+
+  function theme() { return PH.state.theme || (PH.state.theme = {}); }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 KB';
+    if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    return (Math.round((bytes / (1024 * 1024)) * 10) / 10) + ' MB';
+  }
+
+  /* ------------------------------- storage UI ------------------------------- */
+  async function loadStats() {
+    try { stats = await PH.storage.stats(); }
+    catch (e) { stats = { files: 0, bytes: 0 }; }
+    const node = document.getElementById('storage-stats');
+    if (node) node.textContent = stats.files + (stats.files === 1 ? ' file' : ' files') + ' · ' + formatBytes(stats.bytes);
+  }
+
+  function storageSectionHtml() {
+    const st = PH.storage.state();
+    const support = PH.storage.supported();
+    if (st.status === 'ready') {
+      return '<div class="storage-status">' +
+        '<div class="row"><span class="dot green"></span><span class="fname">' + U.escapeHTML(st.name || 'Root folder') + '</span><span class="badge success">Connected</span></div>' +
+        '<div class="details"><span id="storage-stats">Reading…</span><span>' + (st.kind === 'folder' ? 'Device folder' : st.kind === 'opfs' ? 'Private app storage' : 'Private browser storage') + '</span></div>' +
+        '<div class="btns">' +
+          (st.kind === 'folder' ? '<button class="btn sm outline" data-storage-change>Change folder</button>' : '<button class="btn sm outline" data-storage-change>Choose a folder</button>') +
+          '<button class="btn sm ghost" data-storage-disconnect>Disconnect</button>' +
+          '<button class="btn sm ghost" data-storage-details>Folder details</button>' +
+        '</div>' +
+        '<div class="folder-tree">' +
+          '<div>&lt;Root&gt;/</div>' +
+          PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/ <span>' + (dir === 'Poly Notes' ? 'Markdown vault' : dir === 'Journals' ? 'entries + images' : dir === 'Challenge History' ? 'finished challenges' : dir === 'Media' ? 'uploads' : 'snapshots') + '</span></div>'; }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="flex wrap mt-3" style="gap:6px">' +
+        '<button class="btn sm outline" data-storage-export>' + PH.icon('download', 'ico-sm') + 'Export zip</button>' +
+        '<button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button>' +
+      '</div>' +
+      '<p class="hint mt-2">Notes and journals never leave this folder. Account data (challenges, themes, the journal index) stays in your workspace.</p>';
+    }
+    if (st.status === 'permission') {
+      return '<div class="storage-status" style="border-color:rgba(227,178,75,.35)">' +
+        '<div class="row"><span class="dot" style="background:var(--warning)"></span><span class="fname">' + U.escapeHTML(st.name || 'Root folder') + '</span><span class="badge warning">Permission lost</span></div>' +
+        '<p class="hint mt-2">The browser dropped access to the folder. Reconnect it; nothing was deleted.</p>' +
+        '<div class="btns"><button class="btn sm primary" data-storage-reconnect>Reconnect folder</button>' +
+        '<button class="btn sm ghost" data-storage-change>Choose another</button></div>' +
+      '</div>';
+    }
+    return '<div class="storage-status">' +
+      '<div class="row"><span class="dot"></span><span class="fname">No storage configured</span><span class="badge warning">Locked</span></div>' +
+      '<p class="hint mt-2">One root folder holds Poly Notes, Journals, Challenge History, Media and Backups. The app creates the subfolders for you.</p>' +
+      '<div class="btns"><button class="btn sm primary" data-setup-storage>Set up storage</button></div>' +
+    '</div>' +
+    '<p class="hint mt-2">' +
+      (support.folder ? 'Desktop Chrome and Edge can use a real folder.' : 'This browser cannot open a folder, so private app storage is used.') +
+      ' ' + (support.opfs ? 'Private app storage is available here.' : 'Private browser storage will be used as the fallback.') +
+    '</p>' +
+    '<div class="flex wrap mt-2" style="gap:6px"><button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button></div>';
+  }
+
+  function bindStorage(root) {
+    root.querySelectorAll('[data-setup-storage]').forEach(function (btn) { btn.onclick = openStorageSetup; });
+    root.querySelectorAll('[data-storage-change]').forEach(function (btn) { btn.onclick = chooseFolder; });
+    root.querySelectorAll('[data-storage-reconnect]').forEach(function (btn) {
+      btn.onclick = async function () {
+        try {
+          await PH.storage.reconnect();
+          PH.ui.toast('Folder reconnected', 'ok');
+          PH.pages.notes && PH.pages.notes.loadTree && PH.pages.notes.loadTree();
+          PH.refresh();
+          renderDrawer();
+        } catch (error) { PH.ui.toast(error.message, 'err'); }
+      };
+    });
+    root.querySelectorAll('[data-storage-disconnect]').forEach(function (btn) {
+      btn.onclick = async function () {
+        if (!(await PH.ui.confirm({ title: 'Disconnect this folder?', message: 'Files stay where they are. This device locks again until storage is set up.', confirmLabel: 'Disconnect' }))) return;
+        await PH.storage.disconnect();
+        renderDrawer();
+        PH.refresh();
+      };
+    });
+    root.querySelectorAll('[data-storage-details]').forEach(function (btn) {
+      btn.onclick = function () {
+        PH.ui.openModal({
+          title: 'Folder details',
+          subtitle: 'Browsers cannot reveal a folder’s full path or open it in your file manager. Use your OS to open it, or Export below.',
+          body: '<div class="folder-tree" style="border-top:0;padding-top:0">' +
+            '<div>' + U.escapeHTML(PH.storage.state().name) + '/</div>' +
+            PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/</div>'; }).join('') + '</div>' +
+            '<div class="kv mt-3"><span>Files</span><b>' + (stats ? stats.files : 0) + '</b></div>' +
+            '<div class="kv"><span>Size</span><b>' + (stats ? formatBytes(stats.bytes) : '0 KB') + '</b></div>',
+          actions: [{ label: 'Close', kind: 'ghost' }],
+        });
+      };
+    });
+    root.querySelectorAll('[data-storage-export]').forEach(function (btn) {
+      btn.onclick = async function () {
+        btn.disabled = true;
+        try {
+          const count = await PH.storage.exportZip(PH.store.exportAccount());
+          PH.ui.toast('Exported ' + count + ' files as a zip.', 'ok');
+        } catch (error) { PH.ui.toast(error.message, 'err'); }
+        btn.disabled = false;
+      };
+    });
+    root.querySelectorAll('[data-storage-import]').forEach(function (btn) {
+      btn.onclick = async function () {
+        if (!PH.storage.state().ready) { openStorageSetup(); return; }
+        const files = await PH.ui.pickFiles('.zip,application/zip');
+        if (!files.length) return;
+        try {
+          const result = await PH.storage.importZip(files[0]);
+          if (result.account) PH.store.importAccount(result.account);
+          PH.ui.toast('Imported ' + result.count + ' files.', 'ok');
+          if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
+          PH.refresh();
+          renderDrawer();
+        } catch (error) { PH.ui.toast('Import failed: ' + error.message, 'err'); }
+      };
+    });
+    loadStats();
+  }
+
+  async function chooseFolder() {
+    try {
+      await PH.storage.connectFolder();
+      PH.ui.toast('Folder connected. Subfolders created.', 'ok');
+      PH.ui.closeAllModals();
+      renderDrawer();
+      PH.refresh();
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      PH.ui.toast(error.message || 'The folder could not be opened.', 'err');
+    }
+  }
+
+  async function usePrivate() {
+    try {
+      await PH.storage.connectPrivate();
+      PH.ui.toast('Private app storage connected.', 'ok');
+      PH.ui.closeAllModals();
+      renderDrawer();
+      PH.refresh();
+    } catch (error) { PH.ui.toast(error.message, 'err'); }
+  }
+
+  function openStorageSetup() {
+    const support = PH.storage.supported();
+    PH.ui.openModal({
+      title: 'Set up storage',
+      subtitle: 'One folder is the whole setup. PolyHex creates the rest.',
+      body:
+        '<p class="modal-note">Until storage is set on this device, nothing can be started, added or changed — not challenges, journals, notes or uploads. You can still look around and change the theme.</p>' +
+        '<div class="folder-tree mt-3">' +
+          '<div>&lt;Root&gt;/</div>' +
+          PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/</div>'; }).join('') +
+        '</div>' +
+        '<div class="mt-4" style="display:grid;gap:8px">' +
+          (support.folder
+            ? '<button class="btn primary" data-connect-folder>' + PH.icon('folder') + 'Choose a folder on this device</button>'
+            : '<p class="hint">This browser cannot open a local folder (Safari on iOS and Firefox lack the File System Access API). Use private app storage instead.</p>') +
+          '<button class="btn outline" data-connect-private>' + PH.icon('lock') + 'Use private app storage' + (support.folder ? ' instead' : '') + '</button>' +
+        '</div>' +
+        '<p class="hint mt-3">Desktop Chrome and Edge support folders. Chrome on Android does from version 132. Private app storage uses the same subfolders and adds Export and Import as zip.</p>' +
+        '<p class="hint mt-2">The lock is per device. Your data comes with your workspace; a new device just needs its own storage.</p>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }],
+      onMount: function (el) {
+        const folderBtn = el.querySelector('[data-connect-folder]');
+        if (folderBtn) folderBtn.onclick = chooseFolder;
+        el.querySelector('[data-connect-private]').onclick = usePrivate;
+      },
+    });
+  }
+
+  /* -------------------------------- customize ------------------------------ */
+  function swatchHtml(hex, label, mono) {
+    const active = draft.accent === hex || (mono && !draft.accent);
+    return '<button class="swatch-btn ' + (mono ? 'mono' : '') + ' ' + (active ? 'on' : '') + '" style="' + (mono ? '' : '--sw:' + hex) + '" data-swatch="' + (hex || '') + '" title="' + label + '" aria-label="' + label + '" aria-pressed="' + active + '"></button>';
+  }
+
+  function previewHtml() {
+    const accent = draft.accent || PH.theme.MONO;
+    const ink = PH.theme.resolveInk(accent).ink;
+    return '<div class="preview-box" id="theme-preview">' +
+      '<div class="preview-row"><button class="fake-btn" style="background:' + accent + ';color:' + ink + '">Live button</button>' +
+        '<div class="fake-select"><span>A dropdown</span><span>⌄</span></div></div>' +
+      '<div class="preview-row"><label class="switch"><input type="checkbox" checked tabindex="-1"><span class="track" style="background:' + accent + '33"></span><span style="color:var(--muted)">A toggle</span></label>' +
+        '<input type="range" min="0" max="100" value="65" tabindex="-1" style="--accent:' + accent + '"></div>' +
+      '<div class="preview-card-mini"><b style="font-size:11px">Preview card</b>' +
+        '<p class="tiny muted" style="margin:3px 0 0">Numbers and charts follow the accent.</p>' +
+        PH.charts.line({ data: [{ label: '', value: 22 }, { label: '', value: 38 }, { label: '', value: 30 }, { label: '', value: 52 }, { label: '', value: 46 }, { label: '', value: 64 }], height: 62, max: 70, color: accent, label: 'Preview chart' }) +
+      '</div></div>';
+  }
+
+  function customizeHtml() {
+    return '<section class="drawer-section" id="section-customize">' +
+      '<h3>Customize Theme</h3><p class="sub">Make this space yours.</p>' +
+      '<label class="form-label" for="accent-hex">Accent Color</label>' +
+      '<label class="hex-field"><span class="well" id="accent-well" style="background:' + (draft.accent || PH.theme.MONO) + '"></span>' +
+        '<input id="accent-hex" maxlength="7" value="' + (draft.accent || '').toUpperCase() + '" placeholder="MONOCHROME" aria-label="Accent hex" />' +
+        '<span class="pick">' + PH.icon('pencil', 'ico-sm') + '<input type="color" id="accent-picker" value="' + (draft.accent || PH.theme.MONO) + '" aria-label="Pick an accent colour"></span>' +
+      '</label>' +
+      '<label class="form-label" style="margin-top:14px">Preset Colors</label>' +
+      '<div class="swatches" id="accent-swatches">' +
+        PH.theme.PRESETS.map(function (preset) { return swatchHtml(preset.hex, preset.label, !preset.hex); }).join('') +
+      '</div>' +
+      '<label class="form-label" style="margin-top:16px" for="hue">Hue</label>' +
+      '<input type="range" class="hue-slider" id="hue" min="0" max="360" value="' + hueOf(draft.accent || '#8b5cf6') + '" aria-label="Hue">' +
+      '<label class="form-label" style="margin-top:14px">Live Preview</label>' +
+      previewHtml() +
+      '<label class="form-label" style="margin-top:16px">Wallpaper</label>' +
+      '<div class="wall-grid" id="wall-grid">' +
+        WALLPAPERS.map(function (wallpaper) {
+          const active = !theme().wallpaper && wallpaper.id === 'none' || (theme().wallpaper && theme().wallpaper.kind === 'preset' && theme().wallpaper.value === wallpaper.value);
+          return '<button class="wall-swatch ' + (wallpaper.id === 'none' ? 'none' : '') + ' ' + (active ? 'on' : '') + '" data-wall="' + wallpaper.id + '" style="' + (wallpaper.value ? 'background:' + wallpaper.value : '') + '" aria-label="' + wallpaper.label + ' wallpaper">' + (wallpaper.id === 'none' ? 'None' : '') + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="flex wrap mt-2" style="gap:6px">' +
+        '<button class="btn sm outline" data-wall-upload>' + PH.icon('image', 'ico-sm') + 'Upload image</button>' +
+        (theme().wallpaper ? '<button class="btn sm ghost" data-wall-remove>Remove wallpaper</button>' : '') +
+      '</div>' +
+      '<div class="drawer-actions" style="display:grid;gap:8px;margin-top:18px">' +
+        '<button class="btn primary block" data-apply-theme>Apply changes</button>' +
+        '<button class="btn ghost block" data-reset-theme>' + PH.icon('refresh', 'ico-sm') + 'Reset to Default</button>' +
+      '</div>' +
+    '</section>';
+  }
+
+  function hueOf(hex) {
+    const rgb = PH.theme.hexToRgb(hex);
+    if (!rgb) return 0;
+    const r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const delta = max - min;
+    if (!delta) return 0;
+    let hue = 0;
+    if (max === r) hue = ((g - b) / delta) % 6;
+    else if (max === g) hue = (b - r) / delta + 2;
+    else hue = (r - g) / delta + 4;
+    return Math.round(hue * 60 + (hue < 0 ? 360 : 0));
+  }
+
+  function updatePreview(root) {
+    const preview = root.querySelector('#theme-preview');
+    if (!preview) return;
+    const accent = draft.accent || PH.theme.MONO;
+    const ink = PH.theme.resolveInk(accent).ink;
+    const button = preview.querySelector('.fake-btn');
+    if (button) { button.style.background = accent; button.style.color = ink; }
+    const well = root.querySelector('#accent-well');
+    if (well) well.style.background = accent;
+    preview.querySelector('.preview-card-mini .chart').outerHTML = PH.charts.line({
+      data: [{ label: '', value: 22 }, { label: '', value: 38 }, { label: '', value: 30 }, { label: '', value: 52 }, { label: '', value: 46 }, { label: '', value: 64 }],
+      height: 62, max: 70, color: accent, label: 'Preview chart',
+    });
+  }
+
+  function bindCustomize(root) {
+    const hexInput = root.querySelector('#accent-hex');
+    const picker = root.querySelector('#accent-picker');
+    const hue = root.querySelector('#hue');
+    const swatches = root.querySelector('#accent-swatches');
+
+    function setDraft(hex, source) {
+      draft.accent = hex ? PH.theme.normalize(hex) : null;
+      if (hexInput) hexInput.value = draft.accent ? draft.accent.toUpperCase() : '';
+      if (picker) picker.value = draft.accent || PH.theme.MONO;
+      if (hue && source !== 'hue') hue.value = hueOf(draft.accent || '#8b5cf6');
+      if (swatches) swatches.innerHTML = PH.theme.PRESETS.map(function (preset) { return swatchHtml(preset.hex, preset.label, !preset.hex); }).join('');
+      bindSwatches();
+      updatePreview(root);
+      const well = root.querySelector('#accent-well');
+      if (well) well.style.background = draft.accent || PH.theme.MONO;
+    }
+
+    function bindSwatches() {
+      root.querySelectorAll('[data-swatch]').forEach(function (btn) {
+        btn.onclick = function () { setDraft(btn.dataset.swatch || null, 'swatch'); };
+      });
+    }
+    bindSwatches();
+
+    if (hexInput) hexInput.addEventListener('input', function () {
+      const value = hexInput.value.trim();
+      if (/^#?[0-9a-f]{6}$/i.test(value)) {
+        setDraft(value.startsWith('#') ? value : '#' + value, 'hex');
+      } else if (!value) {
+        draft.accent = null;
+        updatePreview(root);
+      }
+    });
+
+    if (picker) picker.addEventListener('input', function () { setDraft(picker.value, 'picker'); });
+    if (hue) hue.addEventListener('input', function () {
+      const hslHex = hslToHex(Number(hue.value), 62, 62);
+      setDraft(hslHex, 'hue');
+    });
+
+    root.querySelectorAll('[data-wall]').forEach(function (btn) {
+      btn.onclick = function () {
+        const wallpaper = WALLPAPERS.find(function (w) { return w.id === btn.dataset.wall; });
+        if (!wallpaper) return;
+        theme().wallpaper = wallpaper.value ? { kind: 'preset', value: wallpaper.value } : null;
+        PH.theme.applyWallpaper(theme().wallpaper);
+        PH.store.commit();
+        renderDrawer();
+      };
+    });
+    const upload = root.querySelector('[data-wall-upload]');
+    if (upload) upload.onclick = async function () {
+      const files = await PH.ui.pickFiles('image/*');
+      if (!files.length) return;
+      const media = await PH.media.put(files[0], { maxDim: 1800, quality: 0.8 });
+      theme().wallpaper = { kind: 'image', value: media.dataUrl };
+      PH.theme.applyWallpaper(theme().wallpaper);
+      PH.store.commit();
+      renderDrawer();
+      PH.ui.toast('Wallpaper set', 'ok');
+    };
+    const remove = root.querySelector('[data-wall-remove]');
+    if (remove) remove.onclick = function () {
+      theme().wallpaper = null;
+      PH.theme.applyWallpaper(null);
+      PH.store.commit();
+      renderDrawer();
+    };
+
+    root.querySelector('[data-apply-theme]').onclick = function () {
+      const result = PH.store.setAccent(draft.accent);
+      PH.ui.toast(result.adjusted ? 'Accent adjusted for readable contrast, then applied.' : 'Accent applied', 'ok');
+      draft.accent = PH.state.theme.accent;
+      renderDrawer();
+    };
+    root.querySelector('[data-reset-theme]').onclick = function () {
+      draft.accent = null;
+      theme().wallpaper = null;
+      PH.theme.applyWallpaper(null);
+      PH.store.setAccent(null);
+      PH.ui.toast('Back to monochrome', 'ok');
+      renderDrawer();
+    };
+  }
+
+  function hslToHex(h, s, l) {
+    s /= 100; l /= 100;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return PH.theme.rgbToHex({ r: (r + m) * 255, g: (g + m) * 255, b: (b + m) * 255 });
+  }
+
+  /* --------------------------------- drawer -------------------------------- */
+  function renderDrawer() {
+    const drawer = document.getElementById('drawer');
+    if (!drawer.classList.contains('show')) return;
+    if (!draft) draft = { accent: theme().accent };
+    drawer.innerHTML =
+      '<div class="drawer-head"><h2>Settings</h2><button class="modal-close" data-close-drawer aria-label="Close settings">' + PH.icon('close') + '</button></div>' +
+      '<div class="drawer-body">' +
+        customizeHtml() +
+        '<section class="drawer-section" id="section-storage">' +
+          '<h3>Local Storage Configuration</h3>' +
+          '<p class="sub">One root folder. The app makes the subfolders.</p>' +
+          storageSectionHtml() +
+        '</section>' +
+        '<p class="tiny muted">PolyHex keeps structured data in this workspace and files in your folder. Notes are never copied to the account.</p>' +
+      '</div>';
+    PH.hydrateIcons(drawer);
+    drawer.querySelector('[data-close-drawer]').onclick = closeSettings;
+    bindCustomize(drawer);
+    bindStorage(drawer);
+  }
+
+  function openSettings(options) {
+    draft = { accent: theme().accent };
+    const drawer = document.getElementById('drawer');
+    if (!drawer.classList.contains('show')) {
+      drawer.innerHTML = '';
+      PH.ui.openDrawer('<div class="drawer-head"><h2>Settings</h2><button class="modal-close" data-close-drawer aria-label="Close settings">' + PH.icon('close') + '</button></div><div class="drawer-body"></div>');
+      renderDrawer();
+    } else {
+      renderDrawer();
+    }
+    const target = options && options.section;
+    if (target) {
+      const node = drawer.querySelector('#section-' + target);
+      if (node) node.scrollIntoView({ block: 'start' });
+    }
+    if (!storageSubscribed) {
+      storageSubscribed = true;
+      PH.storage.onChange(function () { renderDrawer(); });
+    }
+  }
+
+  function closeSettings() { PH.ui.closeDrawer(); }
+
+  function pageSettingsHome(anchor, page) {
+    const challengePage = page === 'challenges';
+    PH.ui.popover({
+      anchor: anchor,
+      html: challengePage
+        ? '<h4>Challenge settings</h4>' +
+          '<button class="pop-row" data-edit-banner-image style="width:100%">' + PH.icon('image', 'ico-sm') + '<span>Edit banner image</span></button>' +
+          '<div class="pop-foot"><button class="link-btn accent" data-all-settings>All settings</button></div>'
+        : '<h4>Home settings</h4>' +
+        '<button class="pop-row" data-home="quotes" style="width:100%"><span>Quotes and character</span></button>' +
+        '<button class="pop-row" data-home="wallpaper" style="width:100%"><span>Wallpaper</span></button>' +
+        '<button class="pop-row" data-home="shortcuts" style="width:100%"><span>Shortcuts and quick links</span></button>' +
+        '<div class="pop-foot"><button class="link-btn accent" data-all-settings>All settings</button></div>',
+      onMount: function (pop) {
+        const editBannerImage = pop.querySelector('[data-edit-banner-image]');
+        if (editBannerImage) editBannerImage.onclick = function () {
+          PH.ui.closePopover();
+          PH.pages.challenges.openBannerImageEditor();
+        };
+        pop.querySelectorAll('[data-home]').forEach(function (btn) {
+          btn.onclick = function () {
+            PH.ui.closePopover();
+            const which = btn.dataset.home;
+            if (which === 'quotes') PH.pages.home.openQuoteEditor();
+            if (which === 'wallpaper') openSettings({ section: 'customize' });
+            if (which === 'shortcuts') {
+              PH.go('home');
+              setTimeout(function () {
+                const view = document.getElementById('view');
+                if (view && PH.scrollToId) PH.scrollToId(view, 'shortcuts-section', 12);
+              }, 80);
+            }
+          };
+        });
+        pop.querySelector('[data-all-settings]').onclick = function () { PH.ui.closePopover(); openSettings(); };
+      },
+    });
+  }
+
+  PH.settings = {
+    openSettings: openSettings,
+    closeSettings: closeSettings,
+    openStorageSetup: openStorageSetup,
+    pageSettingsHome: pageSettingsHome,
+    renderDrawer: renderDrawer,
+  };
+})();

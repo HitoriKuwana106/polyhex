@@ -1,0 +1,62 @@
+{
+  "title": "blisters",
+  "description": "BERATIKUMASTIKAR",
+  "start": "2026-11-01T12:29:00.000Z",
+  "end": "2026-11-15T12:29:00.000Z",
+  "endedAt": "2026-11-02T07:59:30.580Z",
+  "type": "habit",
+  "term": "short",
+  "weeks": 2,
+  "status": "failed",
+  "reason": "3 strikes on no gooning",
+  "rules": [
+    {
+      "id": "rule_mvyygemx7u4e",
+      "text": "no gooning",
+      "strikes": [
+        "2026-11-02",
+        "2026-11-02",
+        "2026-11-02"
+      ]
+    }
+  ],
+  "weekPlans": {
+    "1": [
+      {
+        "id": "habit_mvxtcp4zqdh2",
+        "name": "habit 1",
+        "categoryId": "category_mvxt5laxmqn0",
+        "section": "body"
+      },
+      {
+        "id": "habit_mvxy5wa1x69z",
+        "name": "piano (1hr)",
+        "categoryId": "category_mvwkoomedoso",
+        "section": "soul"
+      },
+      {
+        "id": "habit_mvyye3hx54z8",
+        "name": "Eat tomatoes",
+        "hours": 1,
+        "categoryId": "category_mvwkr4ihfxkx",
+        "section": "soul"
+      }
+    ],
+    "2": []
+  },
+  "checks": {
+    "1:habit_mvxtcp4zqdh2:0": "2026-11-02T07:44:55.022Z",
+    "1:habit_mvxy5wa1x69z:0": "2026-11-02T07:44:56.675Z",
+    "1:habit_mvyye3hx54z8:0": "2026-11-02T07:44:58.102Z",
+    "1:habit_mvxtcp4zqdh2:1": "2026-11-02T07:45:35.280Z",
+    "1:habit_mvxy5wa1x69z:1": "2026-11-02T07:45:36.319Z",
+    "1:habit_mvyye3hx54z8:1": "2026-11-02T07:45:37.460Z"
+  },
+  "bucket": [],
+  "skills": [],
+  "progress": [],
+  "days": {
+    "2026-11-01": "exempted"
+  },
+  "archivedAt": "2026-11-02T07:59:30.581Z"
+}

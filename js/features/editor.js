@@ -1,0 +1,479 @@
+/* PolyHex — the one editor used by journals and Poly Notes.
+   WYSIWYG on screen, standard Markdown in the file. */
+(function () {
+  'use strict';
+  const PH = (window.PH = window.PH || {});
+  const U = PH.util;
+
+  /* ------------------------------ markdown in ------------------------------- */
+  function escapeHtml(value) { return U.escapeHTML(value); }
+
+  function inlineMarkdown(text) {
+    let html = escapeHtml(text);
+    html = html.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) {
+      return '<img alt="' + alt + '" src="' + src + '" data-src="' + src + '">';
+    });
+    html = html.replace(/\[\[([^\]]+)\]\]/g, function (m, target) {
+      const label = target.split('|').pop();
+      return '<span class="wikilink" data-note="' + escapeHtml(target.split('|')[0].replace(/#.*$/, '').trim()) + '">' + escapeHtml(label) + '</span>';
+    });
+    html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, label, href) {
+      return '<a href="' + href + '" target="_blank" rel="noopener">' + label + '</a>';
+    });
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    html = html.replace(/(^|[\s(])_([^_\n]+)_/g, '$1<em>$2</em>');
+    html = html.replace(/~~([^~]+)~~/g, '<s>$1</s>');
+    html = html.replace(/&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/g, '<u>$1</u>');
+    return html;
+  }
+
+  function startsBlock(line) {
+    return /^(#{1,6}\s|```|>|\s*[-*+]\s|\s*\d+\.\s|(-{3,}|\*{3,})\s*$)/.test(line);
+  }
+
+  function markdownToHtml(markdown) {
+    const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n');
+    let html = '';
+    let i = 0;
+    let listType = null;
+    const closeList = function () { if (listType) { html += '</' + listType + '>'; listType = null; } };
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { closeList(); i += 1; continue; }
+      if (/^```/.test(line)) {
+        closeList();
+        const code = [];
+        i += 1;
+        while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i += 1; }
+        html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>';
+        i += 1;
+        continue;
+      }
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        closeList();
+        html += '<h' + heading[1].length + '>' + inlineMarkdown(heading[2]) + '</h' + heading[1].length + '>';
+        i += 1;
+        continue;
+      }
+      if (/^(-{3,}|\*{3,})\s*$/.test(line)) { closeList(); html += '<hr>'; i += 1; continue; }
+      if (/^>\s?/.test(line)) {
+        closeList();
+        const quote = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(lines[i].replace(/^>\s?/, '')); i += 1; }
+        const callout = quote[0] && quote[0].match(/^\[!(\w+)\]\s*(.*)$/);
+        if (callout) {
+          html += '<blockquote><p><strong>' + escapeHtml(callout[1].toUpperCase()) + (callout[2] ? ' — ' + escapeHtml(callout[2]) : '') + '</strong></p>' +
+            (quote.slice(1).length ? '<p>' + inlineMarkdown(quote.slice(1).join(' ')) + '</p>' : '') + '</blockquote>';
+        } else {
+          html += '<blockquote><p>' + inlineMarkdown(quote.join(' ')) + '</p></blockquote>';
+        }
+        continue;
+      }
+      const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+      const ol = line.match(/^\s*\d+\.\s+(.*)$/);
+      if (ul || ol) {
+        const type = ul ? 'ul' : 'ol';
+        if (listType !== type) { closeList(); html += '<' + type + '>'; listType = type; }
+        html += '<li>' + inlineMarkdown((ul || ol)[1]) + '</li>';
+        i += 1;
+        continue;
+      }
+      closeList();
+      const paragraph = [line];
+      i += 1;
+      while (i < lines.length && lines[i].trim() && !startsBlock(lines[i])) { paragraph.push(lines[i]); i += 1; }
+      html += '<p>' + paragraph.map(inlineMarkdown).join('<br>') + '</p>';
+    }
+    closeList();
+    return html;
+  }
+
+  /* ----------------------------- markdown out ------------------------------- */
+  function inlineOf(node) {
+    let out = '';
+    node.childNodes.forEach(function (child) {
+      if (child.nodeType === 3) { out += child.nodeValue.replace(/\u00a0/g, ' '); return; }
+      if (child.nodeType !== 1) return;
+      const tag = child.tagName.toLowerCase();
+      const content = inlineOf(child);
+      if (tag === 'strong' || tag === 'b') out += '**' + content + '**';
+      else if (tag === 'em' || tag === 'i') out += '*' + content + '*';
+      else if (tag === 'u') out += '<u>' + content + '</u>';
+      else if (tag === 's' || tag === 'del') out += '~~' + content + '~~';
+      else if (tag === 'code') out += '`' + content + '`';
+      else if (tag === 'a') out += '[' + content + '](' + (child.getAttribute('href') || '') + ')';
+      else if (tag === 'img') out += '![' + (child.getAttribute('alt') || '') + '](' + (child.getAttribute('data-src') || child.getAttribute('src') || '') + ')';
+      else if (child.classList && child.classList.contains('wikilink')) out += '[[' + (child.getAttribute('data-note') || content) + ']]';
+      else if (tag === 'br') out += '\n';
+      else out += content;
+    });
+    return out;
+  }
+
+  function blockOf(node) {
+    const tag = node.tagName.toLowerCase();
+    if (/^h[1-6]$/.test(tag)) return '#'.repeat(Number(tag[1])) + ' ' + inlineOf(node);
+    if (tag === 'p' || tag === 'div') return inlineOf(node);
+    if (tag === 'blockquote') return inlineOf(node).split('\n').map(function (line) { return '> ' + line; }).join('\n');
+    if (tag === 'pre') return '```\n' + (node.textContent || '').replace(/\n$/, '') + '\n```';
+    if (tag === 'ul' || tag === 'ol') {
+      const items = Array.from(node.children).filter(function (li) { return li.tagName === 'LI'; });
+      return items.map(function (li, index) {
+        return (tag === 'ol' ? (index + 1) + '. ' : '- ') + blockOf(li).replace(/\n/g, '\n  ');
+      }).join('\n');
+    }
+    if (tag === 'li') return inlineOf(node);
+    if (tag === 'hr') return '---';
+    if (tag === 'img') return '![' + (node.getAttribute('alt') || '') + '](' + (node.getAttribute('data-src') || node.getAttribute('src') || '') + ')';
+    if (tag === 'br') return '';
+    return inlineOf(node);
+  }
+
+  function htmlToMarkdown(root) {
+    if (!root) return '';
+    const blocks = [];
+    root.childNodes.forEach(function (node) {
+      if (node.nodeType === 3) {
+        const text = node.nodeValue.trim();
+        if (text) blocks.push(text);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.classList && node.classList.contains('code-block')) { blocks.push(blockOf(node)); return; }
+      const value = blockOf(node).replace(/\u00a0/g, ' ').trim();
+      if (value) blocks.push(value);
+    });
+    return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  /* ------------------------------- front matter ------------------------------ */
+  function yamlValue(value) { return '"' + String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
+
+  function compose(meta, bodyHtmlOrMarkdown, alreadyMarkdown) {
+    const body = alreadyMarkdown ? String(bodyHtmlOrMarkdown || '') : htmlToMarkdown(bodyHtmlOrMarkdown);
+    const lines = ['---'];
+    if (meta.title != null) lines.push('title: ' + yamlValue(meta.title));
+    if (meta.date) lines.push('date: ' + meta.date);
+    if (meta.tags && meta.tags.length) lines.push('tags: [' + meta.tags.map(function (t) { return yamlValue(t); }).join(', ') + ']');
+    if (meta.cover) lines.push('cover: ' + yamlValue(meta.cover));
+    if (meta.alias) lines.push('aliases: [' + yamlValue(meta.alias) + ']');
+    if (meta.moods && meta.moods.length) {
+      lines.push('moods:');
+      meta.moods.forEach(function (mood) {
+        lines.push('  - label: ' + yamlValue(mood.label || ''));
+        lines.push('    emoji: ' + yamlValue(mood.emoji || ''));
+        lines.push('    time: ' + yamlValue(mood.time || ''));
+      });
+    }
+    lines.push('updated: ' + (meta.updated || new Date().toISOString()));
+    lines.push('---', '');
+    return lines.join('\n') + (body || '') + '\n';
+  }
+
+  function parseFrontMatter(raw) {
+    const text = String(raw || '').replace(/\r\n/g, '\n');
+    const meta = { moods: [] };
+    let body = text;
+    const match = text.match(/^---\n([\s\S]*?)\n---\n?/);
+    if (match) {
+      body = text.slice(match[0].length);
+      const lines = match[1].split('\n');
+      let index = 0;
+      while (index < lines.length) {
+        const line = lines[index];
+        const simple = line.match(/^([a-zA-Z_]+):\s*(.*)$/);
+        if (simple) {
+          const key = simple[1];
+          let value = simple[2].trim();
+          if (key === 'moods') {
+            const moods = [];
+            index += 1;
+            while (index < lines.length && /^\s+/.test(lines[index])) {
+              const label = lines[index].match(/^\s*-\s*label:\s*(.*)$/);
+              if (label) moods.push({ label: unquote(label[1]), emoji: '', time: '' });
+              else if (moods.length) {
+                const prop = lines[index].match(/^\s+(emoji|time):\s*(.*)$/);
+                if (prop) moods[moods.length - 1][prop[1]] = unquote(prop[2]);
+              }
+              index += 1;
+            }
+            meta.moods = moods;
+            continue;
+          }
+          if (value.startsWith('[') && value.endsWith(']')) {
+            value = value.slice(1, -1).split(',').map(function (v) { return unquote(v.trim()); }).filter(Boolean);
+          } else {
+            value = unquote(value);
+          }
+          meta[key] = value;
+        }
+        index += 1;
+      }
+    }
+    return { meta: meta, body: body };
+  }
+
+  function unquote(value) {
+    let v = String(value || '').trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    return v;
+  }
+
+  /* --------------------------------- editor -------------------------------- */
+  const TOOLBAR = [
+    { cmd: 'bold', label: 'B', title: 'Bold (Ctrl+B)', style: 'font-weight:700' },
+    { cmd: 'italic', label: 'I', title: 'Italic (Ctrl+I)', style: 'font-style:italic;font-family:var(--font-display)' },
+    { cmd: 'underline', label: 'U', title: 'Underline (Ctrl+U)', style: 'text-decoration:underline' },
+    { sep: true },
+    { cmd: 'h2', label: 'H2', title: 'Heading 2' },
+    { cmd: 'h3', label: 'H3', title: 'Heading 3' },
+    { cmd: 'quote', label: '”', title: 'Quote', style: 'font-family:var(--font-display);font-size:15px' },
+    { cmd: 'ul', icon: 'list', title: 'Bulleted list' },
+    { cmd: 'ol', label: '1.', title: 'Numbered list' },
+    { cmd: 'hr', icon: 'minus', title: 'Divider' },
+    { cmd: 'clear', label: 'Tx', title: 'Clear formatting' },
+  ];
+
+  function toolbarHtml(options) {
+    const opts = options || {};
+    return '<div class="note-format-bar" role="toolbar" aria-label="Formatting">' +
+      TOOLBAR.map(function (item) {
+        if (item.sep) return '<span class="sep"></span>';
+        return '<button type="button" data-cmd="' + item.cmd + '" title="' + item.title + '" aria-label="' + item.title + '"' +
+          (item.style ? ' style="' + item.style + '"' : '') + '>' + (item.icon ? PH.icon(item.icon) : item.label) + '</button>';
+      }).join('') +
+      (opts.extra || '') +
+    '</div>';
+  }
+
+  /**
+   * create(container, { html, placeholder, onChange, compact })
+   * container receives toolbar + editable body. Returns a controller.
+   */
+  function create(container, options) {
+    const opts = options || {};
+    container.innerHTML = toolbarHtml(opts) +
+      '<div class="note-body journal-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="' +
+      escapeHtml(opts.placeholder || 'Start writing…') + '"></div>';
+    const body = container.querySelector('.journal-body');
+    const toolbar = container.querySelector('.note-format-bar');
+    if (opts.html) body.innerHTML = opts.html;
+    try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* older browsers */ }
+
+    function exec(cmd) {
+      body.focus();
+      if (cmd === 'h2' || cmd === 'h3') document.execCommand('formatBlock', false, cmd);
+      else if (cmd === 'quote') document.execCommand('formatBlock', false, 'blockquote');
+      else if (cmd === 'ul') document.execCommand('insertUnorderedList');
+      else if (cmd === 'ol') document.execCommand('insertOrderedList');
+      else if (cmd === 'hr') document.execCommand('insertHorizontalRule');
+      else if (cmd === 'clear') { document.execCommand('removeFormat'); document.execCommand('formatBlock', false, 'p'); }
+      else document.execCommand(cmd);
+      if (opts.onChange) opts.onChange();
+    }
+
+    toolbar.querySelectorAll('[data-cmd]').forEach(function (btn) {
+      btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      btn.addEventListener('click', function () { exec(btn.dataset.cmd); });
+    });
+
+    body.addEventListener('paste', function (e) {
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      document.execCommand('insertText', false, text);
+    });
+
+    body.addEventListener('input', function () { if (opts.onChange) opts.onChange(); });
+    toolbar.addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
+
+    return {
+      root: container,
+      body: body,
+      toolbar: toolbar,
+      getHtml: function () { return body.innerHTML; },
+      getMarkdown: function () { return htmlToMarkdown(body); },
+      setHtml: function (html) { body.innerHTML = html || ''; },
+      focus: function () { body.focus(); },
+      exec: exec,
+      insertHtml: function (html) {
+        body.focus();
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const range = sel.getRangeAt(0);
+          range.deleteContents();
+          const fragment = range.createContextualFragment(html);
+          range.insertNode(fragment);
+          range.collapse(false);
+        } else {
+          body.insertAdjacentHTML('beforeend', html);
+        }
+        if (opts.onChange) opts.onChange();
+      },
+    };
+  }
+
+  /* -------------------------------- journals -------------------------------- */
+  function moodChipHtml(mood) {
+    return '<span class="badge accent" data-mood="' + escapeHtml(mood.label) + '">' +
+      (mood.emoji ? '<span>' + escapeHtml(mood.emoji) + '</span>' : '') +
+      escapeHtml(mood.label) + (mood.time ? '<span class="muted">' + escapeHtml(mood.time) + '</span>' : '') +
+      '<button type="button" data-del-mood="' + escapeHtml(mood.label) + '" aria-label="Remove mood" style="margin-left:2px;color:inherit">' + PH.icon('close', 'ico-sm') + '</button></span>';
+  }
+
+  async function openJournal(date, options) {
+    const opts = options || {};
+    if (!PH.storage.state().ready) {
+      if (PH.settings) PH.settings.openStorageSetup();
+      return null;
+    }
+    const key = date || U.todayKey();
+    const existing = PH.store.journal(key);
+    let html = '';
+    let title = existing ? existing.title : '';
+    let moods = existing && existing.moods ? existing.moods.slice() : [];
+    let loadedRaw = '';
+    try {
+      loadedRaw = await PH.storage.readFile('Journals/' + key + '.md');
+    } catch (e) { loadedRaw = ''; }
+    if (loadedRaw) {
+      const parsed = parseFrontMatter(loadedRaw);
+      title = parsed.meta.title || title;
+      if (parsed.meta.moods && parsed.meta.moods.length) moods = parsed.meta.moods;
+      html = markdownToHtml(parsed.body);
+    }
+
+    const started = Date.now();
+    const modal = PH.ui.openModal({
+      title: 'Journal',
+      size: 'wide',
+      subtitle: U.fmtDate(key, 'long') + ' · the same entry the Calendar and Daily Reflection use',
+      body:
+        '<div class="field"><label for="journal-title">Title</label><input class="input" id="journal-title" maxlength="120" placeholder="Give today a name" autofocus /></div>' +
+        '<div id="journal-editor"></div>' +
+        '<div class="flex wrap mt-3" style="gap:6px">' +
+          '<button type="button" class="btn sm outline" id="journal-add-image">' + PH.icon('image') + 'Handwritten page</button>' +
+          '<button type="button" class="btn sm outline" id="journal-add-mood">' + PH.icon('mood') + 'Add mood</button>' +
+          '<span class="tiny muted" id="journal-count" style="margin-left:auto"></span>' +
+        '</div>' +
+        '<div class="flex wrap mt-2" id="journal-moods" style="gap:6px"></div>' +
+        '<div id="journal-images" class="flex wrap mt-2" style="gap:6px"></div>',
+      actions: [
+        { label: 'Cancel', kind: 'ghost', onClick: function () { if (PH.settings) {} } },
+        { label: 'Save entry', kind: 'primary', keepOpen: true, onClick: function (el) { return save(el, false); } },
+      ],
+      onMount: function (el) {
+        el.querySelector('#journal-title').value = title;
+        const editor = create(el.querySelector('#journal-editor'), {
+          html: html,
+          placeholder: 'How was your day? Short or long is fine.',
+          onChange: function () { updateCount(el, editor); },
+        });
+        el._editor = editor;
+        renderMoods(el);
+        updateCount(el, editor);
+
+        el.querySelector('#journal-add-image').onclick = async function () {
+          const files = await PH.ui.pickFiles('image/*', true);
+          for (const file of files) {
+            const media = await PH.media.put(file);
+            let path = '';
+            try {
+              const blob = PH.storage.dataURLToBlob(media.dataUrl);
+              path = 'Journals/assets/' + U.safeFileName(key + '-' + media.name);
+              await PH.storage.writeBinary(path, blob);
+            } catch (e) { path = ''; }
+            editor.insertHtml('<img alt="Handwritten page" src="' + media.dataUrl + '" data-src="' + (path || '') + '">');
+          }
+          renderImages(el);
+        };
+        el.querySelector('#journal-add-mood').onclick = async function () {
+          const label = await PH.ui.promptModal({ title: 'Add a mood', label: 'Mood label', placeholder: 'Calm, restless, proud…', confirmLabel: 'Add mood' });
+          if (!label) return;
+          const emoji = (label.match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic})/u) || [])[1] || '•';
+          moods.push({ label: label.replace(/^\p{Extended_Pictographic}\s*/u, ''), emoji: emoji, time: U.clockLabel(new Date()) });
+          renderMoods(el);
+        };
+        el.addEventListener('click', function (e) {
+          const del = e.target.closest('[data-del-mood]');
+          if (del) {
+            moods = moods.filter(function (m) { return m.label !== del.dataset.delMood; });
+            renderMoods(el);
+            return;
+          }
+          const mood = e.target.closest('[data-mood]');
+          if (mood && !del) {
+            const current = moods.find(function (m) { return m.label === mood.dataset.mood; });
+            if (current) {
+              PH.ui.promptModal({ title: 'Edit mood', label: 'Mood label', value: current.label, confirmLabel: 'Update' }).then(function (value) {
+                if (value) { current.label = value; renderMoods(el); }
+              });
+            }
+          }
+        });
+        renderImages(el);
+      },
+      onClose: function () {
+        PH.store.addJournalSeconds((Date.now() - started) / 1000);
+      },
+    });
+
+    if (!modal) return null;
+
+    function renderMoods(el) {
+      const wrap = el.querySelector('#journal-moods');
+      wrap.innerHTML = moods.length ? moods.map(moodChipHtml).join('') : '<span class="tiny muted">No moods logged yet.</span>';
+    }
+
+    function renderImages(el) {
+      const wrap = el.querySelector('#journal-images');
+      const images = Array.from(el.querySelectorAll('.journal-body img'));
+      wrap.innerHTML = images.length ? images.map(function (img) {
+        return '<img src="' + (img.getAttribute('src') || '') + '" alt="Journal page" style="width:46px;height:46px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">';
+      }).join('') : '';
+    }
+
+    function updateCount(el, editor) {
+      const words = (editor.body.textContent || '').trim().split(/\s+/).filter(Boolean).length;
+      const counter = el.querySelector('#journal-count');
+      if (counter) counter.textContent = words + (words === 1 ? ' word' : ' words');
+    }
+
+    async function save(el, silent) {
+      const editor = el._editor;
+      const value = el.querySelector('#journal-title').value.trim();
+      const filename = 'Journals/' + key + '.md';
+      const markdown = compose({ title: value || 'Journal', date: key, moods: moods }, editor.getHtml());
+      try {
+        await PH.storage.writeFile(filename, markdown);
+      } catch (e) {
+        PH.ui.toast('Could not write the journal file: ' + e.message, 'err');
+        return false;
+      }
+      PH.store.upsertJournal(key, {
+        title: value || 'Journal',
+        moods: moods,
+        mood: (moods[0] && moods[0].label) || '',
+      });
+      PH.store.addInteraction(1);
+      PH.ui.toast('Journal saved to ' + filename, 'ok');
+      if (opts.onSaved) opts.onSaved(key);
+      if (silent) return true;
+      modal.close();
+      return true;
+    }
+
+    return modal;
+  }
+
+  PH.editor = {
+    markdownToHtml, htmlToMarkdown, parseFrontMatter, compose, create, toolbarHtml,
+    openJournal, openJournalFor: openJournal,
+    composeMarkdown: function (meta, bodyHtml) { return compose(meta || {}, bodyHtml); },
+  };
+})();

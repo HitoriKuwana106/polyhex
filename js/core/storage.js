@@ -1,0 +1,603 @@
+/* PolyHex — the one root folder every feature writes to.
+   File System Access API when available, origin private storage as fallback,
+   and a last-resort private store so the lock rule still holds everywhere. */
+(function () {
+  'use strict';
+  const PH = (window.PH = window.PH || {});
+
+  const ROOT_DIRS = ['Poly Notes', 'Journals', 'Challenge History', 'Media', 'Backups'];
+  const KV_DB = 'polyhex-kv';
+  const KV_STORE = 'kv';
+  const VFS_KEY = 'polyhex.vfs.v1';
+
+  const state = {
+    kind: null,        // 'folder' | 'opfs' | 'local'
+    name: '',
+    status: 'none',    // 'none' | 'ready' | 'permission' | 'error'
+    error: '',
+    handle: null,
+LABEL: '',
+  };
+
+  let listeners = [];
+  let opfsRoot = null;
+  let pendingHandle = null;
+
+  function emit() {
+    listeners.forEach(function (fn) { try { fn(publicState()); } catch (e) { console.error(e); } });
+  }
+
+  function publicState() {
+    return {
+      kind: state.kind, name: state.name, status: state.status,
+      error: state.error, ready: state.status === 'ready',
+    };
+  }
+
+  /* ------------------------------- IndexedDB kv ------------------------------ */
+  function openKV() {
+    return new Promise(function (resolve, reject) {
+      const req = indexedDB.open(KV_DB, 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore(KV_STORE); };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+  async function kvGet(key) {
+    try {
+      const db = await openKV();
+      return await new Promise(function (resolve) {
+        const req = db.transaction(KV_STORE, 'readonly').objectStore(KV_STORE).get(key);
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(undefined); };
+      });
+    } catch (e) { return undefined; }
+  }
+  async function kvSet(key, value) {
+    try {
+      const db = await openKV();
+      await new Promise(function (resolve) {
+        const req = db.transaction(KV_STORE, 'readwrite').objectStore(KV_STORE).put(value, key);
+        req.onsuccess = resolve; req.onerror = resolve;
+      });
+    } catch (e) { /* private mode */ }
+  }
+  async function kvDel(key) {
+    try {
+      const db = await openKV();
+      await new Promise(function (resolve) {
+        const req = db.transaction(KV_STORE, 'readwrite').objectStore(KV_STORE).delete(key);
+        req.onsuccess = resolve; req.onerror = resolve;
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  /* -------------------------------- path bits ------------------------------- */
+  function parts(path) { return String(path || '').split('/').filter(Boolean); }
+  function norm(path) { return parts(path).join('/'); }
+  function parentOf(path) { const p = parts(path); p.pop(); return p.join('/'); }
+  function nameOf(path) { const p = parts(path); return p[p.length - 1] || ''; }
+
+  /* -------------------------------- local VFS -------------------------------- */
+  function readVFS() {
+    try { return JSON.parse(localStorage.getItem(VFS_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function writeVFS(vfs) {
+    try { localStorage.setItem(VFS_KEY, JSON.stringify(vfs)); }
+    catch (e) { throw new Error('Private app storage is full. Export your workspace, then remove some files.'); }
+  }
+
+  const local = {
+    readDir: async function (path) {
+      const prefix = norm(path) ? norm(path) + '/' : '';
+      const vfs = readVFS();
+      const seen = new Map();
+      Object.keys(vfs).forEach(function (key) {
+        if (!key.startsWith(prefix)) return;
+        const rest = key.slice(prefix.length);
+        const [head] = rest.split('/');
+        if (!head) return;
+        seen.set(head, { name: head, kind: rest.includes('/') ? 'directory' : 'file' });
+      });
+      return Array.from(seen.values()).sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    },
+    readFile: async function (path) {
+      const vfs = readVFS();
+      const value = vfs[norm(path)];
+      if (value == null) throw new Error('File not found: ' + path);
+      return value;
+    },
+    writeFile: async function (path, text) {
+      const vfs = readVFS();
+      vfs[norm(path)] = text;
+      writeVFS(vfs);
+    },
+    writeBinary: async function (path, blob) {
+      const dataUrl = await blobToDataURL(blob);
+      const vfs = readVFS();
+      vfs[norm(path)] = dataUrl;
+      writeVFS(vfs);
+    },
+    remove: async function (path) {
+      const vfs = readVFS();
+      const target = norm(path);
+      Object.keys(vfs).forEach(function (key) {
+        if (key === target || key.startsWith(target + '/')) delete vfs[key];
+      });
+      writeVFS(vfs);
+    },
+  };
+
+  /* ------------------------------ handle-backed ------------------------------ */
+  async function rootHandle() {
+    if (state.kind === 'folder') return state.handle;
+    if (state.kind === 'opfs') {
+      if (!opfsRoot) opfsRoot = await navigator.storage.getDirectory();
+      return opfsRoot;
+    }
+    return null;
+  }
+
+  async function dirAt(root, path, create) {
+    let dir = root;
+    for (const part of parts(path)) dir = await dir.getDirectoryHandle(part, { create: !!create });
+    return dir;
+  }
+
+  async function fileAt(root, path, create) {
+    const list = parts(path);
+    const name = list.pop();
+    const dir = await dirAt(root, list.join('/'), create);
+    return dir.getFileHandle(name, { create: !!create });
+  }
+
+  const fsa = {
+    readDir: async function (path) {
+      const root = await rootHandle();
+      const dir = await dirAt(root, path, false);
+      const out = [];
+      for await (const entry of dir.values()) out.push({ name: entry.name, kind: entry.kind });
+      return out.sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    },
+    readFile: async function (path) {
+      const root = await rootHandle();
+      const handle = await fileAt(root, path, false);
+      const file = await handle.getFile();
+      return await file.text();
+    },
+    writeFile: async function (path, text) {
+      const root = await rootHandle();
+      const handle = await fileAt(root, path, true);
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+    },
+    writeBinary: async function (path, blob) {
+      const root = await rootHandle();
+      const handle = await fileAt(root, path, true);
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    },
+    remove: async function (path) {
+      const root = await rootHandle();
+      const list = parts(path);
+      const name = list.pop();
+      const dir = await dirAt(root, list.join('/'), false);
+      await dir.removeEntry(name, { recursive: true });
+    },
+  };
+
+  function backend() { return state.kind === 'local' ? local : fsa; }
+
+  async function ensureDirs() {
+    if (state.kind === 'local') return;
+    const root = await rootHandle();
+    for (const dir of ROOT_DIRS) await root.getDirectoryHandle(dir, { create: true });
+  }
+
+  /* ---------------------------------- public -------------------------------- */
+  async function init() {
+    const kind = await kvGet('storageKind');
+    if (kind === 'folder') {
+      const handle = await kvGet('rootHandle');
+      if (handle) {
+        state.kind = 'folder';
+        state.handle = handle;
+        state.name = handle.name;
+        try {
+          const perm = await handle.queryPermission({ mode: 'readwrite' });
+          if (perm === 'granted') {
+            state.status = 'ready';
+            await ensureDirs();
+          } else {
+            state.status = 'permission';
+            pendingHandle = handle;
+          }
+        } catch (e) {
+          state.status = 'permission';
+          pendingHandle = handle;
+        }
+      }
+    } else if (kind === 'opfs') {
+      state.kind = 'opfs';
+      state.name = 'Private app storage';
+      try {
+        await ensureDirs();
+        state.status = 'ready';
+      } catch (e) {
+        state.status = 'error';
+        state.error = 'Private app storage is unavailable.';
+      }
+    } else if (kind === 'local') {
+      state.kind = 'local';
+      state.name = 'Private browser storage';
+      state.status = 'ready';
+    }
+    emit();
+    return publicState();
+  }
+
+  async function connectFolder() {
+    if (!window.showDirectoryPicker) throw new Error('This browser cannot open a folder. Use private app storage instead.');
+    const handle = await window.showDirectoryPicker({ id: 'polyhex-root', mode: 'readwrite', startIn: 'documents' });
+    state.kind = 'folder';
+    state.handle = handle;
+    state.name = handle.name;
+    state.error = '';
+    await ensureDirs();
+    state.status = 'ready';
+    await kvSet('storageKind', 'folder');
+    await kvSet('rootHandle', handle);
+    emit();
+    return publicState();
+  }
+
+  async function connectPrivate() {
+    if (navigator.storage && navigator.storage.getDirectory) {
+      try {
+        opfsRoot = await navigator.storage.getDirectory();
+        state.kind = 'opfs';
+        state.name = 'Private app storage';
+        await ensureDirs();
+        state.status = 'ready';
+        await kvSet('storageKind', 'opfs');
+        emit();
+        return publicState();
+      } catch (e) { /* fall through to local */ }
+    }
+    state.kind = 'local';
+    state.name = 'Private browser storage';
+    if (!localStorage.getItem(VFS_KEY)) writeVFS({});
+    state.status = 'ready';
+    await kvSet('storageKind', 'local');
+    emit();
+    return publicState();
+  }
+
+  async function reconnect() {
+    const handle = pendingHandle || state.handle;
+    if (!handle) throw new Error('No folder to reconnect. Choose a folder again.');
+    const perm = await handle.requestPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') {
+      state.status = 'permission';
+      emit();
+      throw new Error('Folder access was not granted.');
+    }
+    state.kind = 'folder';
+    state.handle = handle;
+    state.name = handle.name;
+    pendingHandle = null;
+    await ensureDirs();
+    state.status = 'ready';
+    state.error = '';
+    await kvSet('storageKind', 'folder');
+    await kvSet('rootHandle', handle);
+    emit();
+    return publicState();
+  }
+
+  async function disconnect() {
+    state.kind = null; state.name = ''; state.status = 'none';
+    state.handle = null; pendingHandle = null; opfsRoot = null;
+    await kvDel('storageKind');
+    await kvDel('rootHandle');
+    emit();
+  }
+
+  function supported() {
+    return {
+      folder: typeof window.showDirectoryPicker === 'function',
+      opfs: !!(navigator.storage && navigator.storage.getDirectory),
+    };
+  }
+
+  async function readDir(path) { return backend().readDir(path || ''); }
+  async function readFile(path) { return backend().readFile(path); }
+  async function writeFile(path, text) { return backend().writeFile(path, text); }
+  async function writeBinary(path, blob) { return backend().writeBinary(path, blob); }
+  async function remove(path) { return backend().remove(path); }
+  async function exists(path) {
+    try { await readFile(path); return true; } catch (e) { return false; }
+  }
+
+  async function listFiles(prefix) {
+    const out = [];
+    async function walk(path) {
+      let entries = [];
+      try { entries = await readDir(path); } catch (e) { return; }
+      for (const entry of entries) {
+        const child = path ? path + '/' + entry.name : entry.name;
+        if (entry.kind === 'directory') await walk(child);
+        else out.push(child);
+      }
+    }
+    await walk(prefix || '');
+    return out;
+  }
+
+  async function fileURL(path) {
+    if (!path) return '';
+    try {
+      if (state.kind === 'local') {
+        const value = readVFS()[norm(path)];
+        if (!value) return '';
+        if (value.startsWith('data:')) return value;
+        return 'data:text/plain;charset=utf-8,' + encodeURIComponent(value);
+      }
+      const root = await rootHandle();
+      const handle = await fileAt(root, path, false);
+      const file = await handle.getFile();
+      return URL.createObjectURL(file);
+    } catch (e) { return ''; }
+  }
+
+  async function stats() {
+    if (state.status !== 'ready') return { files: 0, bytes: 0 };
+    if (state.kind === 'local') {
+      const vfs = readVFS();
+      const keys = Object.keys(vfs);
+      return { files: keys.length, bytes: keys.reduce(function (sum, k) { return sum + (vfs[k] || '').length; }, 0) };
+    }
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const estimate = await navigator.storage.estimate();
+        if (state.kind === 'opfs') return { files: (await listFiles('')).length, bytes: estimate.usage || 0 };
+      } catch (e) { /* ignore */ }
+    }
+    const files = await listFiles('');
+    let bytes = 0;
+    for (const file of files.slice(0, 400)) {
+      try {
+        const root = await rootHandle();
+        const handle = await fileAt(root, file, false);
+        const f = await handle.getFile();
+        bytes += f.size;
+      } catch (e) { /* ignore */ }
+    }
+    return { files: files.length, bytes: bytes };
+  }
+
+  function blobToDataURL(blob) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result)); };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function dataURLToBlob(dataUrl) {
+    const split = String(dataUrl).split(',');
+    const meta = split[0];
+    const mime = (meta.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';
+    const binary = atob(split[1] || '');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  /* ----------------------------------- ZIP ---------------------------------- */
+  const CRC_TABLE = (function () {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function dosDateTime(date) {
+    const d = date || new Date();
+    const time = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | (Math.floor(d.getSeconds() / 2) & 0x1f);
+    const day = (((d.getFullYear() - 1980) & 0x7f) << 9) | (((d.getMonth() + 1) & 0x0f) << 5) | (d.getDate() & 0x1f);
+    return { time: time, date: day };
+  }
+
+  function makeZip(entries) {
+    const enc = new TextEncoder();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    const stamp = dosDateTime(new Date());
+    entries.forEach(function (entry) {
+      const nameBytes = enc.encode(entry.path);
+      const data = entry.data instanceof Uint8Array ? entry.data : enc.encode(String(entry.data == null ? '' : entry.data));
+      const crc = crc32(data);
+      const local = new Uint8Array(30 + nameBytes.length);
+      const view = new DataView(local.buffer);
+      view.setUint32(0, 0x04034b50, true);
+      view.setUint16(4, 20, true);
+      view.setUint16(6, 0x0800, true);
+      view.setUint16(8, 0, true);
+      view.setUint16(10, stamp.time, true);
+      view.setUint16(12, stamp.date, true);
+      view.setUint32(14, crc, true);
+      view.setUint32(18, data.length, true);
+      view.setUint32(22, data.length, true);
+      view.setUint16(26, nameBytes.length, true);
+      view.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+      chunks.push(local, data);
+
+      const cd = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(cd.buffer);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(8, 0x0800, true);
+      cdv.setUint16(10, 0, true);
+      cdv.setUint16(12, stamp.time, true);
+      cdv.setUint16(14, stamp.date, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, data.length, true);
+      cdv.setUint32(24, data.length, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint16(30, 0, true);
+      cdv.setUint16(32, 0, true);
+      cdv.setUint16(34, 0, true);
+      cdv.setUint16(36, 0, true);
+      cdv.setUint32(38, 0, true);
+      cdv.setUint32(42, offset, true);
+      cd.set(nameBytes, 46);
+      central.push(cd);
+      offset += local.length + data.length;
+    });
+    const centralStart = offset;
+    let centralSize = 0;
+    central.forEach(function (cd) { chunks.push(cd); centralSize += cd.length; offset += cd.length; });
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, centralStart, true);
+    chunks.push(eocd);
+    return new Blob(chunks, { type: 'application/zip' });
+  }
+
+  async function unzip(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const view = new DataView(arrayBuffer);
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('That file is not a valid zip archive.');
+    const count = view.getUint16(eocd + 10, true);
+    const cdOffset = view.getUint32(eocd + 16, true);
+    const dec = new TextDecoder();
+    const out = [];
+    let pointer = cdOffset;
+    for (let i = 0; i < count; i++) {
+      if (view.getUint32(pointer, true) !== 0x02014b50) break;
+      const method = view.getUint16(pointer + 10, true);
+      const compSize = view.getUint32(pointer + 20, true);
+      const nameLen = view.getUint16(pointer + 28, true);
+      const extraLen = view.getUint16(pointer + 30, true);
+      const commentLen = view.getUint16(pointer + 32, true);
+      const localOffset = view.getUint32(pointer + 42, true);
+      const name = dec.decode(bytes.subarray(pointer + 46, pointer + 46 + nameLen));
+      const localNameLen = view.getUint16(localOffset + 26, true);
+      const localExtraLen = view.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+      const raw = bytes.slice(dataStart, dataStart + compSize);
+      let data;
+      if (method === 0) data = raw;
+      else if (method === 8 && typeof DecompressionStream === 'function') {
+        const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        data = new Uint8Array(await new Response(stream).arrayBuffer());
+      } else throw new Error('Unsupported compression in zip: ' + method);
+      out.push({ path: name, bytes: data });
+      pointer += 46 + nameLen + extraLen + commentLen;
+    }
+    return out;
+  }
+
+  async function exportZip(accountJSON) {
+    if (state.status !== 'ready') throw new Error('Set up storage first.');
+    const files = await listFiles('');
+    const enc = new TextEncoder();
+    const entries = [];
+    for (const path of files) {
+      try {
+        if (state.kind === 'local') {
+          const value = await readFile(path);
+          if (String(value).startsWith('data:')) {
+            const blob = dataURLToBlob(value);
+            entries.push({ path: path, data: new Uint8Array(await blob.arrayBuffer()) });
+          } else {
+            entries.push({ path: path, data: enc.encode(value) });
+          }
+        } else {
+          const root = await rootHandle();
+          const handle = await fileAt(root, path, false);
+          const file = await handle.getFile();
+          entries.push({ path: path, data: new Uint8Array(await file.arrayBuffer()) });
+        }
+      } catch (e) { /* skip unreadable file */ }
+    }
+    if (accountJSON) entries.push({ path: '_polyhex/workspace.json', data: enc.encode(JSON.stringify(accountJSON, null, 2)) });
+    const blob = makeZip(entries);
+    PH.util.downloadBlob(blob, 'polyhex-export-' + PH.util.todayKey() + '.zip');
+    return entries.length;
+  }
+
+  async function importZip(file) {
+    if (state.status !== 'ready') throw new Error('Set up storage first.');
+    const entries = await unzip(await file.arrayBuffer());
+    let account = null;
+    for (const entry of entries) {
+      if (entry.path === '_polyhex/workspace.json') {
+        try { account = JSON.parse(new TextDecoder().decode(entry.bytes)); } catch (e) { account = null; }
+        continue;
+      }
+      if (entry.path.endsWith('/')) continue;
+      const isBinary = /\.(png|jpe?g|gif|webp|pdf|zip)$/i.test(entry.path);
+      if (isBinary) await writeBinary(entry.path, new Blob([entry.bytes]));
+      else await writeFile(entry.path, new TextDecoder().decode(entry.bytes));
+    }
+    return { count: entries.length, account: account };
+  }
+
+  PH.storage = {
+    ROOT_DIRS: ROOT_DIRS,
+    state: publicState,
+    onChange: function (fn) { listeners.push(fn); },
+    init: init,
+    supported: supported,
+    connectFolder: connectFolder,
+    connectPrivate: connectPrivate,
+    reconnect: reconnect,
+    disconnect: disconnect,
+    ensureDirs: ensureDirs,
+    readDir: readDir,
+    readFile: readFile,
+    writeFile: writeFile,
+    writeBinary: writeBinary,
+    remove: remove,
+    exists: exists,
+    listFiles: listFiles,
+    stats: stats,
+    fileURL: fileURL,
+    dataURLToBlob: dataURLToBlob,
+    blobToDataURL: blobToDataURL,
+    exportZip: exportZip,
+    importZip: importZip,
+  };
+})();
