@@ -481,6 +481,8 @@
 
     await PH.media.hydrate();
     await PH.storage.init();
+    // Files in Media/ are the durable copy; pull any the browser lost.
+    await PH.media.hydrate();
 
     const session = PH.store.sessionId();
     const profile = PH.store.profiles().find(function (p) { return p.id === session; });
@@ -490,6 +492,10 @@
     }
 
     PH.store.load();
+    const savedWallpaper = PH.state.theme && PH.state.theme.wallpaper;
+    if (savedWallpaper && savedWallpaper.kind === 'image' && !savedWallpaper.value && savedWallpaper.mediaId) {
+      savedWallpaper.value = PH.media.src(savedWallpaper.mediaId) || '';
+    }
     PH.theme.apply(PH.state.theme.accent, PH.state.theme.wallpaper);
     document.getElementById('app').hidden = false;
     document.getElementById('welcome').hidden = true;

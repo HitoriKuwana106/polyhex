@@ -46,32 +46,39 @@
   }
 
   /* ------------------------------- card: habits ----------------------------- */
-  function habitsCard(section) {
-    const hobbies = hobbiesFor(section);
-    const data = hobbies.map(function (hobby) {
-      return { label: hobby.name, value: PH.scoring.habitCompletions(hobby.name) };
+  /* Habit names and the hours behind them. The old charts were unreadable on a
+     phone (their SVG labels scaled into giant overlapping text), so the card is
+     now the plain list the section is actually read for. */
+  function habitSeconds(name) {
+    let seconds = 0;
+    (PH.state.challenges || []).forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        (challenge.weekPlans[week] || []).forEach(function (habit) {
+          if (habit.name.toLowerCase() !== String(name).toLowerCase()) return;
+          seconds += PH.scoring.habitTime(challenge, week, habit);
+        });
+      });
     });
-    const type = analysis().habitChart || 'bar';
-    let chart = '';
-    if (!data.length) {
-      chart = PH.ui.empty('analysis', 'No habits to count', 'Habits come from routines and challenge weeks. Add one and this chart grows.', '');
-    } else if (type === 'bar') {
-      chart = PH.charts.bar({ data: data, height: 158, label: 'Habits completed' });
-    } else if (type === 'spider') {
-      chart = PH.charts.spider({ axes: data, size: 188, label: 'Habits completed' });
-    } else if (type === 'pie') {
-      chart = '<div class="flex" style="justify-content:center;gap:8px">' + PH.charts.donut({
-        data: data.map(function (d, i) { return { label: d.label, value: d.value || 0.001, color: 'var(--accent)' }; }),
-        size: 166, center: String(data.reduce(function (s, d) { return s + d.value; }, 0)), centerSub: 'done',
-      }) + '</div>';
-    } else {
-      const total = data.reduce(function (sum, d) { return sum + d.value; }, 0);
-      const target = Math.max(1, data.length * 7);
-      chart = '<div class="flex" style="justify-content:center">' + PH.charts.ring({ value: Math.min(100, Math.round((total / target) * 100)), size: 168, color: 'var(--accent)', caption: 'of a full week', label: 'Habits completed' }) + '</div>';
-    }
+    return seconds;
+  }
+
+  function habitHourRows(section) {
+    return hobbiesFor(section).map(function (hobby) {
+      return { name: hobby.name, seconds: habitSeconds(hobby.name) };
+    }).sort(function (a, b) { return b.seconds - a.seconds; });
+  }
+
+  function habitsCard(section) {
+    const rows = habitHourRows(section);
     return '<section class="an-card card" data-card="habits">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Number of habits completed</span></div>' +
-      '<div class="mt-2">' + chart + '</div></section>';
+      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Habits</span></div>' +
+      (rows.length
+        ? '<table class="hobby-table mt-2"><thead><tr><th>Habit</th><th>Hours</th></tr></thead><tbody>' +
+            rows.map(function (row) {
+              return '<tr><td>' + U.escapeHTML(row.name) + '</td><td>' + U.hours(row.seconds) + '</td></tr>';
+            }).join('') + '</tbody></table>'
+        : PH.ui.empty('analysis', 'No habits to count', 'Habits come from routines and challenge weeks. Add one and its hours appear here.', '')) +
+    '</section>';
   }
 
   /* ---------------------------- card: consistency --------------------------- */
@@ -349,18 +356,6 @@
     return PH.charts.spider({ axes: data, size: 96, label: section + ' categories' });
   }
 
-  function chartForHobby(category, type) {
-    const habits = PH.scoring.hobbyHabitTime(category.id);
-    const data = habits.map(function (habit) {
-      return { label: habit.name, value: Math.round((habit.seconds / 3600) * 10) / 10 };
-    });
-    if (!data.length) return '<p class="tiny muted zp-empty">No habits yet.</p>';
-    if (type === 'bar') return PH.charts.bar({ data: data, height: 74, label: category.name });
-    if (type === 'pie') return '<div class="zp-chart">' + PH.charts.donut({ data: data, size: 74, thickness: 12, label: category.name }) + '</div>';
-    if (type === 'ring') return '<div class="zp-chart">' + PH.charts.ring({ value: categoryScore(category.id), size: 74, thickness: 8, color: 'var(--accent)', caption: 'score', label: category.name }) + '</div>';
-    return '<div class="zp-chart">' + PH.charts.spider({ axes: data, size: 82, label: category.name }) + '</div>';
-  }
-
   function openZone(section, sceneContainer) {
     const existing = sceneContainer.querySelector('.zone-panel');
     if (existing) existing.remove();
@@ -388,13 +383,12 @@
                   '<div class="zp-hobby-head"><span class="dot" style="background:' + PH.store.SECTION_HEX[category.section] + '"></span>' +
                     '<span class="name">' + U.escapeHTML(category.name) + '</span>' +
                     '<b>' + U.hours(PH.scoring.categoryTime(category.id)) + '</b></div>' +
-                  chartForHobby(category, zoneChartType(section)) +
                   '<div class="zp-habits">' + (PH.scoring.hobbyHabitTime(category.id).map(function (habit) {
                     return '<span>' + U.escapeHTML(habit.name) + ' · ' + U.hours(habit.seconds) + '</span>';
                   }).join('') || '<span>No habits yet</span>') + '</div>' +
                 '</div>';
               }).join('')
-            : '<p class="tiny muted mt-3">No hobbies in this section yet. Add one in the 2D view and its chart appears here.</p>') +
+            : '<p class="tiny muted mt-3">No hobbies in this section yet. Add one in the 2D view and its hours appear here.</p>') +
         '</div>' +
         '<div class="zp-foot">' +
           '<button class="btn outline sm" data-back-body>Back to body</button>' +
@@ -550,9 +544,6 @@
       anchor: anchor,
       html: '<h4>Analysis settings</h4>' +
         '<div class="pop-row"><span>View</span><div class="seg"><button data-set-view="2d" class="' + (analysis().view !== '3d' ? 'on' : '') + '">2D</button><button data-set-view="3d" class="' + (analysis().view === '3d' ? 'on' : '') + '">3D</button></div></div>' +
-        '<div class="pop-row"><span>Habits chart</span><div class="seg">' +
-          ['ring', 'pie', 'bar', 'spider'].map(function (t) { return '<button data-habit-chart="' + t + '" class="' + ((analysis().habitChart || 'bar') === t ? 'on' : '') + '">' + t.charAt(0).toUpperCase() + '</button>'; }).join('') +
-        '</div></div>' +
         PH.store.SECTIONS.map(function (section) {
           return '<div class="pop-row"><span>' + PH.store.SECTION_LABELS[section] + ' 3D chart</span><div class="select-wrap"><select class="select" data-zone-chart="' + section + '" style="height:28px;min-height:28px;padding:2px 26px 2px 7px;font-size:11px">' +
             ['ring', 'pie', 'bar', 'spider'].map(function (t) { return '<option value="' + t + '"' + ((charts[section] || 'spider') === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
@@ -562,9 +553,6 @@
       onMount: function (pop) {
         pop.querySelectorAll('[data-set-view]').forEach(function (btn) {
           btn.onclick = function () { analysis().view = btn.dataset.setView; PH.store.commit(); PH.ui.closePopover(); PH.refresh(); };
-        });
-        pop.querySelectorAll('[data-habit-chart]').forEach(function (btn) {
-          btn.onclick = function () { analysis().habitChart = btn.dataset.habitChart; PH.store.commit(); PH.ui.closePopover(); PH.refresh(); };
         });
         pop.querySelectorAll('[data-zone-chart]').forEach(function (select) {
           select.onchange = function () {

@@ -446,10 +446,18 @@
     return 'Locked in';
   }
 
+  /* Focus is a per-day number. When the date flips it starts again from zero
+     instead of presenting yesterday's total as a minus score. */
   function focusDelta() {
-    const today = focusScore();
-    const yesterday = focusScore(U.addDays(U.todayKey(), -1));
-    return { value: today, previous: yesterday, delta: today - yesterday };
+    const today = Math.max(0, focusScore());
+    const yesterday = Math.max(0, focusScore(U.addDays(U.todayKey(), -1)));
+    const freshDay = today === 0;
+    return {
+      value: today,
+      previous: yesterday,
+      delta: freshDay ? 0 : today - yesterday,
+      reset: freshDay && yesterday > 0,
+    };
   }
 
   /* ------------------------------- months/years ----------------------------- */

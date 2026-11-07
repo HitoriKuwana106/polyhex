@@ -1,10 +1,15 @@
-/* PolyHex — uploads live in the account store as compressed data URLs. */
+/* PolyHex — uploads live in the account store as compressed data URLs and are
+   mirrored into the user's folder under Media/ so the file survives the browser.
+   Media/.nomedia keeps every one of them out of the device gallery. */
 (function () {
   'use strict';
   const PH = (window.PH = window.PH || {});
   const DB_NAME = 'polyhex-media';
   const STORE = 'media';
+  const MEDIA_DIR = 'Media';
+  const NOMEDIA = MEDIA_DIR + '/.nomedia';
   let dbPromise = null;
+  let nomediaChecked = false;
   const cache = new Map();
 
   function openDB() {
@@ -25,6 +30,112 @@
     return openDB().then(function (db) { return db.transaction(STORE, mode).objectStore(STORE); });
   }
 
+  function writeRow(row) {
+    return tx('readwrite').then(function (store) {
+      return new Promise(function (resolve) {
+        const req = store.put(row);
+        req.onsuccess = resolve;
+        req.onerror = resolve;
+      });
+    }).catch(function () { /* private mode */ });
+  }
+
+  function deleteRow(id) {
+    return tx('readwrite').then(function (store) {
+      return new Promise(function (resolve) {
+        const req = store.delete(id);
+        req.onsuccess = resolve;
+        req.onerror = resolve;
+      });
+    }).catch(function () { /* private mode */ });
+  }
+
+  function storageReady() {
+    return !!(PH.storage && PH.storage.state().ready);
+  }
+
+  function safeName(name) {
+    return PH.util.safeFileName(String(name || 'image')).replace(/\s+/g, '-').slice(0, 60) || 'image';
+  }
+
+  function mediaPath(row) {
+    return MEDIA_DIR + '/' + row.id + '-' + safeName(row.name);
+  }
+
+  /** Android gallery guard: one .nomedia per folder that holds captures. */
+  async function ensureNomedia() {
+    if (!storageReady() || nomediaChecked) return;
+    try {
+      if (!(await PH.storage.exists(NOMEDIA))) await PH.storage.writeFile(NOMEDIA, '');
+      nomediaChecked = true;
+    } catch (e) { nomediaChecked = false; }
+  }
+
+  /** Mirror the compressed image into the user's folder, next to their files. */
+  async function persist(row) {
+    if (!row || !storageReady()) return row;
+    if (!/^data:image\//i.test(String(row.dataUrl || ''))) return row;
+    try {
+      const path = mediaPath(row);
+      await PH.storage.writeBinary(path, PH.storage.dataURLToBlob(row.dataUrl));
+      row.path = path;
+      await writeRow(row);
+      await ensureNomedia();
+    } catch (e) { /* the browser copy still works */ }
+    return row;
+  }
+
+  async function storageDataUrl(path) {
+    try {
+      const url = await PH.storage.fileURL(path);
+      if (!url) return '';
+      if (url.indexOf('data:') === 0) return url;
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const dataUrl = await new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result)); };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      URL.revokeObjectURL(url);
+      return dataUrl;
+    } catch (e) { return ''; }
+  }
+
+  /** Files in Media/ are the durable copy: re-add any the browser lost. */
+  async function hydrateFromStorage() {
+    if (!storageReady()) return;
+    await ensureNomedia();
+    let entries = [];
+    try { entries = await PH.storage.readDir(MEDIA_DIR); } catch (e) { return; }
+    for (const entry of entries) {
+      if (entry.kind !== 'file' || /^\./.test(entry.name)) continue;
+      if (!/\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(entry.name)) continue;
+      const path = MEDIA_DIR + '/' + entry.name;
+      const match = entry.name.match(/^(media_[a-z0-9]+)/i);
+      const id = match ? match[1] : '';
+      if (id && cache.has(id)) {
+        const known = cache.get(id);
+        if (!known.path) { known.path = path; await writeRow(known); }
+        continue;
+      }
+      const dataUrl = await storageDataUrl(path);
+      if (!dataUrl) continue;
+      const row = {
+        id: id || PH.util.uid('media'),
+        name: entry.name.replace(/^media_[a-z0-9]+-/i, ''),
+        type: (dataUrl.match(/^data:([^;]+)/) || [])[1] || 'image/png',
+        dataUrl: dataUrl,
+        bytes: dataUrl.length,
+        createdAt: new Date().toISOString(),
+        path: path,
+      };
+      cache.set(row.id, row);
+      await writeRow(row);
+    }
+  }
+
   function hydrate() {
     return tx('readonly').then(function (store) {
       return new Promise(function (resolve) {
@@ -35,7 +146,9 @@
         };
         req.onerror = function () { resolve(cache); };
       });
-    }).catch(function () { return cache; });
+    }).catch(function () { return cache; }).then(function () {
+      return hydrateFromStorage();
+    }).then(function () { return cache; });
   }
 
   function readAsDataURL(file) {
@@ -83,12 +196,9 @@
       bytes: dataUrl.length,
       createdAt: new Date().toISOString(),
     };
-    const store = await tx('readwrite');
-    await new Promise(function (resolve, reject) {
-      const req = store.put(row);
-      req.onsuccess = resolve; req.onerror = function () { reject(req.error); };
-    });
     cache.set(row.id, row);
+    await writeRow(row);
+    await persist(row);
     return row;
   }
 
@@ -101,12 +211,9 @@
       bytes: dataUrl.length,
       createdAt: new Date().toISOString(),
     };
-    const store = await tx('readwrite');
-    await new Promise(function (resolve, reject) {
-      const req = store.put(row);
-      req.onsuccess = resolve; req.onerror = function () { reject(req.error); };
-    });
     cache.set(row.id, row);
+    await writeRow(row);
+    await persist(row);
     return row;
   }
 
@@ -122,12 +229,63 @@
 
   async function remove(id) {
     if (!id) return;
+    const row = cache.get(id);
     cache.delete(id);
-    const store = await tx('readwrite');
-    await new Promise(function (resolve) { const req = store.delete(id); req.onsuccess = resolve; req.onerror = resolve; });
+    await deleteRow(id);
+    if (row && row.path) {
+      try { await PH.storage.remove(row.path); } catch (e) { /* already gone */ }
+    }
   }
 
   function all() { return Array.from(cache.values()); }
+
+  function openLibrary() {
+    const rows = all().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+    const modal = PH.ui.openModal({
+      title: 'Images',
+      subtitle: rows.length
+        ? rows.length + (rows.length === 1 ? ' image' : ' images') + ' saved in your folder under Media/. Delete the ones you no longer need.'
+        : 'Every image you add is stored in your folder under Media/, with a .nomedia guard so the gallery ignores it.',
+      size: 'wide',
+      body: rows.length
+        ? '<div class="media-grid">' + rows.map(function (row) {
+            return '<figure class="media-tile" data-media-row="' + row.id + '">' +
+              '<img src="' + row.dataUrl + '" alt="' + PH.util.escapeHTML(row.name) + '" loading="lazy">' +
+              '<figcaption><span title="' + PH.util.escapeHTML(row.path || row.name) + '">' + PH.util.escapeHTML(row.name) + '</span>' +
+                '<button type="button" class="media-delete" data-media-delete="' + row.id + '" aria-label="Delete ' + PH.util.escapeHTML(row.name) + '">' +
+                  PH.icon('trash', 'ico-sm') + 'Delete</button>' +
+              '</figcaption>' +
+            '</figure>';
+          }).join('') + '</div>'
+        : PH.ui.empty('image', 'No images yet', 'Images added to quotes, wallpapers, covers and journals are collected here.'),
+      actions: [{ label: 'Close', kind: 'ghost' }],
+      onMount: function (el) {
+        el.querySelectorAll('[data-media-delete]').forEach(function (btn) {
+          btn.onclick = async function () {
+            const id = btn.dataset.mediaDelete;
+            const ok = await PH.ui.confirm({
+              title: 'Delete this image?',
+              message: 'The file is removed from Media/. Anything that used it falls back to a plain placeholder.',
+              confirmLabel: 'Delete',
+              danger: true,
+            });
+            if (!ok) return;
+            await remove(id);
+            const tile = el.querySelector('[data-media-row="' + id + '"]');
+            if (tile) tile.remove();
+            if (!all().length) {
+              modal.close();
+              if (PH.refresh) PH.refresh();
+              return;
+            }
+            if (PH.refresh) PH.refresh();
+            PH.ui.toast('Image deleted', 'ok');
+          };
+        });
+      },
+    });
+    return modal;
+  }
 
   function cropPosition(position) {
     const x = Number(position && position.x), y = Number(position && position.y), zoom = Number(position && position.zoom);
@@ -195,5 +353,9 @@
     return modal;
   }
 
-  PH.media = { hydrate: hydrate, put: put, putDataUrl: putDataUrl, get: get, src: src, remove: remove, all: all, openCropper: openCropper };
+  PH.media = {
+    hydrate: hydrate, put: put, putDataUrl: putDataUrl, get: get, src: src, remove: remove,
+    all: all, openLibrary: openLibrary, openCropper: openCropper,
+    ensureNomedia: ensureNomedia, persist: persist, MEDIA_DIR: MEDIA_DIR,
+  };
 })();

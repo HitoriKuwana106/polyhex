@@ -153,8 +153,20 @@
   /* ------------------------------- front matter ------------------------------ */
   function yamlValue(value) { return '"' + String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 
+  /* The editor returns an HTML string, while htmlToMarkdown walks a DOM node.
+     Parsing the string first fixes the crash every journal and note save hit:
+     "Cannot read properties of undefined (reading 'forEach')". */
+  function htmlSourceToMarkdown(value) {
+    if (value && typeof value === 'object' && value.nodeType) return htmlToMarkdown(value);
+    const html = String(value == null ? '' : value);
+    if (!html.trim()) return '';
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    return htmlToMarkdown(template.content);
+  }
+
   function compose(meta, bodyHtmlOrMarkdown, alreadyMarkdown) {
-    const body = alreadyMarkdown ? String(bodyHtmlOrMarkdown || '') : htmlToMarkdown(bodyHtmlOrMarkdown);
+    const body = alreadyMarkdown ? String(bodyHtmlOrMarkdown || '') : htmlSourceToMarkdown(bodyHtmlOrMarkdown);
     const lines = ['---'];
     if (meta.title != null) lines.push('title: ' + yamlValue(meta.title));
     if (meta.date) lines.push('date: ' + meta.date);
@@ -363,6 +375,7 @@
         '</div>' +
         '<div class="flex wrap mt-2" id="journal-moods" style="gap:6px"></div>' +
         '<div id="journal-images" class="flex wrap mt-2" style="gap:6px"></div>',
+      dangerZone: existing ? '<button type="button" class="btn danger sm" id="journal-delete">Delete this journal</button>' : '',
       actions: [
         { label: 'Cancel', kind: 'ghost', onClick: function () { if (PH.settings) {} } },
         { label: 'Save entry', kind: 'primary', keepOpen: true, onClick: function (el) { return save(el, false); } },
@@ -417,6 +430,20 @@
           }
         });
         renderImages(el);
+        hydrateJournalImages(el);
+        const deleteButton = el.querySelector('#journal-delete');
+        if (deleteButton) deleteButton.onclick = async function () {
+          const ok = await PH.ui.confirm({
+            title: 'Delete this journal?',
+            message: 'The entry and the handwritten pages saved with it are deleted from this device.',
+            confirmLabel: 'Delete', danger: true,
+          });
+          if (!ok) return;
+          await deleteJournal(key);
+          if (opts.onSaved) opts.onSaved(key);
+          PH.ui.toast('Journal deleted', 'ok');
+          modal.close();
+        };
       },
       onClose: function () {
         PH.store.addJournalSeconds((Date.now() - started) / 1000);
@@ -436,6 +463,28 @@
       wrap.innerHTML = images.length ? images.map(function (img) {
         return '<img src="' + (img.getAttribute('src') || '') + '" alt="Journal page" style="width:46px;height:46px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">';
       }).join('') : '';
+    }
+
+    async function hydrateJournalImages(el) {
+      const images = Array.from(el.querySelectorAll('.journal-body img[data-src]'));
+      for (const img of images) {
+        const path = img.getAttribute('data-src');
+        if (!path || /^(data:|https?:|blob:)/.test(path)) continue;
+        const url = await PH.storage.fileURL(path);
+        if (url) img.src = url;
+      }
+    }
+
+    async function deleteJournal(dateKeyValue) {
+      try { await PH.storage.remove('Journals/' + dateKeyValue + '.md'); } catch (e) { /* already gone */ }
+      try {
+        const assets = await PH.storage.listFiles('Journals/assets');
+        for (const path of assets) {
+          if (path.indexOf('Journals/assets/' + dateKeyValue + '-') !== 0) continue;
+          await PH.storage.remove(path);
+        }
+      } catch (e) { /* no assets folder */ }
+      PH.store.removeJournal(dateKeyValue);
     }
 
     function updateCount(el, editor) {

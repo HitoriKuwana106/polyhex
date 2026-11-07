@@ -6,6 +6,10 @@
   const PH = (window.PH = window.PH || {});
 
   const ROOT_DIRS = ['Poly Notes', 'Journals', 'Challenge History', 'Media', 'Backups'];
+  /* Every folder that holds captures gets a .nomedia guard so Android's gallery
+     and media scanner ignore the user's images. */
+  const ASSET_DIRS = ['Media', 'Journals/assets', 'Poly Notes/assets'];
+  const KIND_KEY = 'polyhex.storageKind.v1';
   const KV_DB = 'polyhex-kv';
   const KV_STORE = 'kv';
   const VFS_KEY = 'polyhex.vfs.v1';
@@ -201,11 +205,23 @@ LABEL: '',
     if (state.kind === 'local') return;
     const root = await rootHandle();
     for (const dir of ROOT_DIRS) await root.getDirectoryHandle(dir, { create: true });
+    for (const dir of ASSET_DIRS) {
+      await dirAt(root, dir, true);
+      try {
+        const handle = await fileAt(root, dir + '/.nomedia', true);
+        const writable = await handle.createWritable();
+        await writable.write('');
+        await writable.close();
+      } catch (e) { /* the folder is still usable */ }
+    }
   }
 
   /* ---------------------------------- public -------------------------------- */
   async function init() {
-    const kind = await kvGet('storageKind');
+    let kind = await kvGet('storageKind');
+    if (!kind) {
+      try { kind = localStorage.getItem(KIND_KEY) || null; } catch (e) { kind = null; }
+    }
     if (kind === 'folder') {
       const handle = await kvGet('rootHandle');
       if (handle) {
@@ -213,7 +229,11 @@ LABEL: '',
         state.handle = handle;
         state.name = handle.name;
         try {
-          const perm = await handle.queryPermission({ mode: 'readwrite' });
+          let perm = await handle.queryPermission({ mode: 'readwrite' });
+          if (perm !== 'granted' && handle.requestPermission) {
+            // Chrome can grant a remembered folder again without a picker.
+            try { perm = await handle.requestPermission({ mode: 'readwrite' }); } catch (e) { /* needs a tap */ }
+          }
           if (perm === 'granted') {
             state.status = 'ready';
             await ensureDirs();
@@ -240,6 +260,11 @@ LABEL: '',
       state.kind = 'local';
       state.name = 'Private browser storage';
       state.status = 'ready';
+    } else {
+      // Nothing chosen yet: private storage needs no picker, so the workspace is
+      // ready on first run and still ready the next time the app opens.
+      await connectPrivate();
+      return publicState();
     }
     emit();
     return publicState();
@@ -256,6 +281,7 @@ LABEL: '',
     state.status = 'ready';
     await kvSet('storageKind', 'folder');
     await kvSet('rootHandle', handle);
+    try { localStorage.setItem(KIND_KEY, 'folder'); } catch (e) { /* private mode */ }
     emit();
     return publicState();
   }
@@ -269,6 +295,7 @@ LABEL: '',
         await ensureDirs();
         state.status = 'ready';
         await kvSet('storageKind', 'opfs');
+        try { localStorage.setItem(KIND_KEY, 'opfs'); } catch (e) { /* private mode */ }
         emit();
         return publicState();
       } catch (e) { /* fall through to local */ }
@@ -278,6 +305,7 @@ LABEL: '',
     if (!localStorage.getItem(VFS_KEY)) writeVFS({});
     state.status = 'ready';
     await kvSet('storageKind', 'local');
+    try { localStorage.setItem(KIND_KEY, 'local'); } catch (e) { /* private mode */ }
     emit();
     return publicState();
   }
@@ -300,6 +328,7 @@ LABEL: '',
     state.error = '';
     await kvSet('storageKind', 'folder');
     await kvSet('rootHandle', handle);
+    try { localStorage.setItem(KIND_KEY, 'folder'); } catch (e) { /* private mode */ }
     emit();
     return publicState();
   }
@@ -309,6 +338,7 @@ LABEL: '',
     state.handle = null; pendingHandle = null; opfsRoot = null;
     await kvDel('storageKind');
     await kvDel('rootHandle');
+    try { localStorage.removeItem(KIND_KEY); } catch (e) { /* private mode */ }
     emit();
   }
 

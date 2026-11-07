@@ -51,6 +51,7 @@
       '<div class="flex wrap mt-3" style="gap:6px">' +
         '<button class="btn sm outline" data-storage-export>' + PH.icon('download', 'ico-sm') + 'Export zip</button>' +
         '<button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button>' +
+        '<button class="btn sm outline" data-media-library>' + PH.icon('image', 'ico-sm') + 'Manage images</button>' +
       '</div>' +
       '<p class="hint mt-2">Notes and journals never leave this folder. Account data (challenges, themes, the journal index) stays in your workspace.</p>';
     }
@@ -134,6 +135,9 @@
           renderDrawer();
         } catch (error) { PH.ui.toast('Import failed: ' + error.message, 'err'); }
       };
+    });
+    root.querySelectorAll('[data-media-library]').forEach(function (btn) {
+      btn.onclick = function () { PH.media.openLibrary(); };
     });
     loadStats();
   }
@@ -328,7 +332,9 @@
       const files = await PH.ui.pickFiles('image/*');
       if (!files.length) return;
       const media = await PH.media.put(files[0], { maxDim: 1800, quality: 0.8 });
-      theme().wallpaper = { kind: 'image', value: media.dataUrl };
+      /* Keep the media id so the wallpaper can be rebuilt from Media/ if the
+         browser copy is ever cleared. */
+      theme().wallpaper = { kind: 'image', value: media.dataUrl, mediaId: media.id };
       PH.theme.applyWallpaper(theme().wallpaper);
       PH.store.commit();
       renderDrawer();

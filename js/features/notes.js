@@ -660,6 +660,16 @@
   }
 
   /* --------------------------------- graph --------------------------------- */
+  /* The vault root and the app's own working folders (assets, backups, hidden
+     dotfolders) are scaffolding, not ideas, so the graph never draws them as
+     nodes. Only real notes and folders the user made appear. */
+  const GRAPH_HIDDEN_FOLDERS = ['assets', 'backups', 'attachments', 'poly notes', '.trash'];
+  function graphFolderVisible(node) {
+    const name = String(node.name || '').toLowerCase();
+    if (!name || name.charAt(0) === '.') return false;
+    return GRAPH_HIDDEN_FOLDERS.indexOf(name) === -1;
+  }
+
   function buildGraph() {
     const nodes = [];
     const edges = [];
@@ -667,6 +677,7 @@
     if (!moduleState.tree) return { nodes: nodes, edges: edges };
     (function walk(node, parent) {
       node.children.forEach(function (child) {
+        if (child.kind === 'directory' && !graphFolderVisible(child)) return;
         const radius = child.kind === 'directory' ? (child.path.split('/').length === 2 ? 13 : 8) : 4.6;
         const nodeEntry = { id: child.path, label: child.name, kind: child.kind, radius: radius, path: child.path };
         nodes.push(nodeEntry);
@@ -674,9 +685,7 @@
         if (child.kind === 'note') noteTitleMap.set(child.name.toLowerCase(), child.path);
         if (child.kind === 'directory') walk(child, nodeEntry);
       });
-    })(moduleState.tree, { id: 'root', path: VAULT });
-    const root = { id: 'root', label: VAULT, kind: 'root', radius: 16, path: VAULT };
-    nodes.unshift(root);
+    })(moduleState.tree, null);
     (notesState().index || []).forEach(function (entry) {
       const source = noteTitleMap.get(String(entry.title).toLowerCase()) || entry.path;
       (entry.links || []).forEach(function (link) {
@@ -694,17 +703,18 @@
     notesState().view = 'graph';
     PH.store.saveNow();
     const graph = buildGraph();
-    if (!graph.nodes.length || graph.nodes.length === 1) {
+    if (!graph.nodes.length) {
       canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center">' +
         '<div class="empty" style="max-width:400px">' + PH.icon('grid') +
           '<strong>Your brain is empty</strong>' +
-          '<p>Create a note and the graph grows with the vault. Categories are large nodes, folders medium, notes small. Wikilinks are dashed.</p>' +
+          '<p>Create a note and the graph grows with the vault. Folders are larger nodes, notes smaller, wikilinks dashed. Drag one note onto another to link them.</p>' +
           '<button class="btn primary sm mt-2" data-empty-new>New note</button>' +
         '</div></div>';
       const btn = canvas.querySelector('[data-empty-new]');
       if (btn) btn.onclick = openDraft;
       return;
     }
+
     canvas.innerHTML = '<div class="graph-wrap"><svg class="graph-svg" id="graph-svg" role="img" aria-label="Notes graph"></svg></div>';
     const svg = canvas.querySelector('#graph-svg');
     const rect = canvas.getBoundingClientRect();
@@ -716,71 +726,118 @@
     const nodeMap = new Map(nodes.map(function (node) { return [node.id, node]; }));
     const links = graph.edges.filter(function (edge) { return nodeMap.has(edge.from) && nodeMap.has(edge.to); });
     const cx = width / 2, cy = height / 2;
+
     nodes.forEach(function (node, index) {
-      const angle = (index / nodes.length) * Math.PI * 2;
-      const radius = Math.min(width, height) * (0.18 + 0.22 * ((index % 5) / 5));
+      const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2;
+      const radius = Math.min(width, height) * (0.16 + 0.24 * ((index % 5) / 5));
       node.x = cx + Math.cos(angle) * radius;
       node.y = cy + Math.sin(angle) * radius;
       node.vx = 0; node.vy = 0;
+      node.fx = 0; node.fy = 0;
+      node.phase = index * 1.618;
     });
 
-    for (let iteration = 0; iteration < 240; iteration++) {
-      // repulsion
+    /* One shared force step: repulsion, hierarchy/[[wikilink]] springs and a
+       pull to the middle, exactly what the static layout used, but now callable
+       every frame so the graph can settle and then keep breathing. */
+    function step(alpha) {
+      nodes.forEach(function (node) { node.fx = 0; node.fy = 0; });
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const a = nodes[i], b = nodes[j];
           let dx = b.x - a.x, dy = b.y - a.y;
           let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-          const min = a.radius + b.radius + 26;
+          const min = a.radius + b.radius + 22;
           if (dist < min) {
             const push = ((min - dist) / dist) * 0.5;
-            dx *= push; dy *= push;
-            a.x -= dx; a.y -= dy; b.x += dx; b.y += dy;
+            a.x -= dx * push; a.y -= dy * push;
+            b.x += dx * push; b.y += dy * push;
           }
-          const force = 1400 / (dist * dist);
-          a.vx -= (dx / dist) * force; a.vy -= (dy / dist) * force;
-          b.vx += (dx / dist) * force; b.vy += (dy / dist) * force;
+          const force = (2400 / (dist * dist)) * alpha;
+          a.fx -= (dx / dist) * force; a.fy -= (dy / dist) * force;
+          b.fx += (dx / dist) * force; b.fy += (dy / dist) * force;
         }
       }
-      // springs
-      links.forEach(function (edge, index) {
+      links.forEach(function (edge) {
         const a = nodeMap.get(edge.from), b = nodeMap.get(edge.to);
-        const target = edge.kind === 'wiki' ? 120 : 64;
+        if (!a || !b) return;
+        const target = edge.kind === 'wiki' ? 132 : 80;
         const dx = b.x - a.x, dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const strength = (dist - target) * 0.012;
+        const strength = (dist - target) * 0.012 * alpha;
         const fx = (dx / dist) * strength, fy = (dy / dist) * strength;
-        a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+        a.fx += fx; a.fy += fy;
+        b.fx -= fx; b.fy -= fy;
       });
       nodes.forEach(function (node) {
-        node.vx += (cx - node.x) * 0.002;
-        node.vy += (cy - node.y) * 0.002;
-        node.vx *= 0.82; node.vy *= 0.82;
-        node.x = U.clamp(node.x + node.vx, node.radius + 20, width - node.radius - 20);
-        node.y = U.clamp(node.y + node.vy, node.radius + 20, height - node.radius - 20);
+        node.fx += (cx - node.x) * 0.0016 * alpha;
+        node.fy += (cy - node.y) * 0.0016 * alpha;
+        node.vx = (node.vx + node.fx) * 0.86;
+        node.vy = (node.vy + node.fy) * 0.86;
+        node.x = U.clamp(node.x + node.vx, node.radius + 22, width - node.radius - 22);
+        node.y = U.clamp(node.y + node.vy, node.radius + 22, height - node.radius - 22);
       });
     }
 
-    let markup = '';
-    links.forEach(function (edge) {
-      const a = nodeMap.get(edge.from), b = nodeMap.get(edge.to);
-      markup += '<line class="graph-edge ' + (edge.kind === 'wiki' ? 'wiki' : '') + '" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>';
+    const NS = 'http://www.w3.org/2000/svg';
+    const lineEls = links.map(function (edge) {
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('class', 'graph-edge' + (edge.kind === 'wiki' ? ' wiki' : ''));
+      svg.appendChild(line);
+      return line;
     });
+    const groupEls = new Map();
     nodes.forEach(function (node) {
-      const cls = 'graph-node ' + (node.kind === 'note' ? 'note' : node.kind);
-      markup += '<g class="' + cls + '" data-node="' + U.escapeHTML(node.id) + '" transform="translate(' + node.x + ',' + node.y + ')" tabindex="0" role="button" aria-label="' + U.escapeHTML(node.label) + '">' +
-        '<circle r="' + node.radius + '" opacity="' + (node.kind === 'note' ? 0.9 : 1) + '"/>' +
-        (node.kind !== 'note' ? '<text x="0" y="' + (node.radius + 14) + '" text-anchor="middle">' + U.escapeHTML(node.label) + '</text>' : '<text x="0" y="-9" text-anchor="middle" opacity="0">' + U.escapeHTML(node.label) + '</text>') +
-      '</g>';
+      const group = document.createElementNS(NS, 'g');
+      group.setAttribute('class', 'graph-node ' + (node.kind === 'note' ? 'note' : node.kind));
+      group.setAttribute('data-node', node.id);
+      group.setAttribute('tabindex', '0');
+      group.setAttribute('role', 'button');
+      group.setAttribute('aria-label', node.label + (node.kind === 'note' ? ' — open note' : ' — open folder'));
+      const circle = document.createElementNS(NS, 'circle');
+      circle.setAttribute('r', String(node.radius));
+      circle.setAttribute('opacity', node.kind === 'note' ? '0.92' : '1');
+      group.appendChild(circle);
+      const text = document.createElementNS(NS, 'text');
+      text.setAttribute('text-anchor', 'middle');
+      text.setAttribute('y', String(node.radius + (node.kind === 'note' ? 12 : 15)));
+      text.textContent = node.label;
+      group.appendChild(text);
+      svg.appendChild(group);
+      groupEls.set(node.id, group);
     });
-    svg.innerHTML = markup;
+
+    function paint() {
+      links.forEach(function (edge, index) {
+        const line = lineEls[index];
+        const a = nodeMap.get(edge.from), b = nodeMap.get(edge.to);
+        if (!line || !a || !b) return;
+        line.setAttribute('x1', a.x.toFixed(2));
+        line.setAttribute('y1', a.y.toFixed(2));
+        line.setAttribute('x2', b.x.toFixed(2));
+        line.setAttribute('y2', b.y.toFixed(2));
+      });
+      nodes.forEach(function (node) {
+        const group = groupEls.get(node.id);
+        if (group) group.setAttribute('transform', 'translate(' + node.x.toFixed(2) + ',' + node.y.toFixed(2) + ')');
+      });
+    }
+
+    /* Settle first so the first frame is already readable, then let it breathe. */
+    for (let settle = 0; settle < 220; settle++) step(0.9);
+    paint();
+
     const tip = document.createElement('div');
     tip.className = 'graph-tip';
     tip.style.display = 'none';
     canvas.querySelector('.graph-wrap').appendChild(tip);
 
-    let dragging = null;
+    let pointerDrag = null;
+    let suppressClick = false;
     let linkLine = null;
+    let raf = null;
+    let alpha = 0.32;
+
     const svgPoint = function (event) {
       const box = svg.getBoundingClientRect();
       return {
@@ -789,22 +846,29 @@
       };
     };
 
-    svg.querySelectorAll('[data-node]').forEach(function (group) {
-      const node = nodeMap.get(group.dataset.node);
-      group.addEventListener('mouseenter', function (event) {
-        if (node.kind !== 'note') return;
-        tip.textContent = node.label;
-        tip.style.display = 'block';
-        const box = canvas.getBoundingClientRect();
-        tip.style.left = (event.clientX - box.left + 12) + 'px';
-        tip.style.top = (event.clientY - box.top + 12) + 'px';
-      });
+    function showTip(node, event) {
+      tip.textContent = node.label;
+      tip.style.display = 'block';
+      const box = canvas.getBoundingClientRect();
+      tip.style.left = (event.clientX - box.left + 12) + 'px';
+      tip.style.top = (event.clientY - box.top + 12) + 'px';
+    }
+
+    function activateNode(node) {
+      if (node.kind === 'note') return openNote(node.path);
+      if (node.kind === 'directory') return openFolderSummary(node);
+    }
+
+    nodes.forEach(function (node) {
+      const group = groupEls.get(node.id);
+      group.addEventListener('mouseenter', function (event) { showTip(node, event); });
       group.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
-      group.addEventListener('mousedown', function (event) {
+      group.addEventListener('pointerdown', function (event) {
         event.preventDefault();
-        dragging = { node: node, start: svgPoint(event), moved: false };
+        group.classList.add('dragging');
+        pointerDrag = { node: node, start: svgPoint(event), moved: false };
         if (node.kind === 'note') {
-          linkLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          linkLine = document.createElementNS(NS, 'line');
           linkLine.setAttribute('stroke', 'var(--accent)');
           linkLine.setAttribute('stroke-width', '1.5');
           linkLine.setAttribute('stroke-dasharray', '4 4');
@@ -818,15 +882,16 @@
           activateNode(node);
         }
       });
+      /* Pointerup already opens the node, so the follow-up click must not open
+         it twice — but a click without pointer events still works. */
+      group.addEventListener('click', function (event) {
+        event.preventDefault();
+        if (suppressClick) { suppressClick = false; return; }
+        activateNode(node);
+      });
     });
 
-    function activateNode(node) {
-      if (node.kind === 'note') return openNote(node.path);
-      if (node.kind === 'directory' || node.kind === 'root') return openFolderSummary(node);
-    }
-
     function openFolderSummary(node) {
-      const children = node.kind === 'root' ? [] : [];
       const prefix = node.path + '/';
       const entries = (notesState().index || []).filter(function (entry) { return entry.path.startsWith(prefix); });
       PH.ui.openModal({
@@ -848,58 +913,76 @@
       });
     }
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    moduleState.cleanupGraph = function () {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-
-    function onMove(event) {
-      if (!dragging) return;
+    function onPointerMove(event) {
+      if (!pointerDrag) return;
       const point = svgPoint(event);
-      const dx = point.x - dragging.start.x;
-      const dy = point.y - dragging.start.y;
-      if (!dragging.moved && Math.sqrt(dx * dx + dy * dy) < 5) return;
-      dragging.moved = true;
-      if (dragging.node.kind === 'note' && linkLine) {
-        let group = null;
-        svg.querySelectorAll('[data-node]').forEach(function (candidate) { if (candidate.dataset.node === dragging.node.id) group = candidate; });
-        if (!group) return;
-        const groupBox = group.getBoundingClientRect();
-        const svgBox = svg.getBoundingClientRect();
-        const startX = ((groupBox.left + groupBox.width / 2) - svgBox.left) / svgBox.width * width;
-        const startY = ((groupBox.top + groupBox.height / 2) - svgBox.top) / svgBox.height * height;
+      const dx = point.x - pointerDrag.start.x;
+      const dy = point.y - pointerDrag.start.y;
+      if (!pointerDrag.moved && Math.sqrt(dx * dx + dy * dy) < 5) return;
+      pointerDrag.moved = true;
+      if (pointerDrag.node.kind === 'note' && linkLine) {
         linkLine.style.display = '';
-        linkLine.setAttribute('x1', startX);
-        linkLine.setAttribute('y1', startY);
-        linkLine.setAttribute('x2', point.x);
-        linkLine.setAttribute('y2', point.y);
+        linkLine.setAttribute('x1', pointerDrag.node.x.toFixed(2));
+        linkLine.setAttribute('y1', pointerDrag.node.y.toFixed(2));
+        linkLine.setAttribute('x2', point.x.toFixed(2));
+        linkLine.setAttribute('y2', point.y.toFixed(2));
       }
     }
 
-    async function onUp(event) {
-      if (!dragging) return;
-      const draggingNow = dragging;
-      dragging = null;
-      if (moduleState.cleanupGraph) { moduleState.cleanupGraph(); moduleState.cleanupGraph = null; }
+    async function onPointerUp(event) {
+      if (!pointerDrag) return;
+      const drag = pointerDrag;
+      pointerDrag = null;
+      const group = groupEls.get(drag.node.id);
+      if (group) group.classList.remove('dragging');
       if (linkLine) { linkLine.remove(); linkLine = null; }
-      if (!draggingNow.moved) { activateNode(draggingNow.node); return; }
-      if (draggingNow.node.kind !== 'note') return;
+      /* Only a tap needs the click guard; after a drag the next tap must work. */
+      suppressClick = !drag.moved;
+      if (!drag.moved) { activateNode(drag.node); return; }
+      if (drag.node.kind !== 'note') return;
       const targetEl = document.elementFromPoint(event.clientX, event.clientY);
-      const group = targetEl && targetEl.closest ? targetEl.closest('[data-node]') : null;
-      if (!group) return;
-      const target = nodeMap.get(group.dataset.node);
-      if (!target || target.kind !== 'note' || target.path === draggingNow.node.path) return;
+      const hit = targetEl && targetEl.closest ? targetEl.closest('[data-node]') : null;
+      if (!hit) return;
+      const target = nodeMap.get(hit.dataset.node);
+      if (!target || target.kind !== 'note' || target.path === drag.node.path) return;
       try {
-        const raw = await PH.storage.readFile(draggingNow.node.path);
+        const raw = await PH.storage.readFile(drag.node.path);
         const link = raw.trimEnd() + '\n\n[[' + target.label + ']]\n';
-        await PH.storage.writeFile(draggingNow.node.path, link);
+        await PH.storage.writeFile(drag.node.path, link);
         await loadTree();
         renderGraph();
-        PH.ui.toast('Linked ' + draggingNow.node.label + ' → ' + target.label, 'ok');
+        PH.ui.toast('Linked ' + drag.node.label + ' → ' + target.label, 'ok');
       } catch (error) { PH.ui.toast('Could not write the link.', 'err'); }
     }
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion) {
+      const animate = function (time) {
+        if (!document.body.contains(svg)) { raf = null; return; }
+        if (alpha > 0.02) { step(alpha); alpha *= 0.99; }
+        const drift = time * 0.00034;
+        nodes.forEach(function (node) {
+          node.x = U.clamp(node.x + Math.cos(drift + node.phase) * 0.14, node.radius + 22, width - node.radius - 22);
+          node.y = U.clamp(node.y + Math.sin(drift * 0.86 + node.phase) * 0.14, node.radius + 22, height - node.radius - 22);
+        });
+        paint();
+        raf = requestAnimationFrame(animate);
+      };
+      raf = requestAnimationFrame(animate);
+    }
+
+    moduleState.cleanupGraph = function () {
+      if (raf) cancelAnimationFrame(raf);
+      raf = null;
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      if (linkLine) { linkLine.remove(); linkLine = null; }
+    };
   }
 
   /* -------------------------------- utilities ------------------------------ */

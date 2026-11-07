@@ -445,6 +445,13 @@
     return state.journals.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   };
 
+  store.removeJournal = function (date) {
+    const before = state.journals.length;
+    state.journals = state.journals.filter(function (entry) { return entry.date !== date; });
+    if (state.journals.length !== before) store.commit();
+    return state.journals.length !== before;
+  };
+
   /* --------------------------------- themes -------------------------------- */
   store.setAccent = function (accent) {
     state.theme.accent = accent || null;

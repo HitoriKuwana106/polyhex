@@ -68,9 +68,13 @@
     }
     const index = U.clamp(PH.state.quoteIndex || 0, 0, quotes.items.length - 1);
     const item = quotes.items[index];
-    const image = PH.media.src(quotes.imageId);
-    const portraitCrop = normalizeQuoteCrop(quotes.imageCrop, quotes.imagePosition);
-    const background = quotes.background;
+    /* Every quote can carry its own image and background. The banner-level pair
+       stays as the fallback for quotes that never set one. */
+    const portraitId = item.imageId || quotes.imageId;
+    const image = PH.media.src(portraitId);
+    const portraitCrop = normalizeQuoteCrop(item.imageCrop || quotes.imageCrop, quotes.imagePosition);
+    const background = (item.background && item.background.kind) ? item.background : quotes.background;
+    const character = item.character || quotes.character || '';
     let style = '';
     let backgroundLayer = '';
     let className = 'quote-hero quote-style-' + (quotes.style || 'classic');
@@ -86,9 +90,8 @@
       backgroundLayer +
       '<div class="quote-figure">' +
         '<div class="quote-hex-frame"><div class="quote-hex">' +
-          (image ? '<img src="' + image + '" alt="' + U.escapeHTML(quotes.character || 'Character') + '" style="' + quoteCropStyle(portraitCrop) + '">' : '<span class="initials">' + U.escapeHTML(U.initials(quotes.character || 'PolyHex')) + '</span>') +
+          (image ? '<img src="' + image + '" alt="' + U.escapeHTML(character || 'Character') + '" style="' + quoteCropStyle(portraitCrop) + '">' : '<span class="initials">' + U.escapeHTML(U.initials(character || 'PolyHex')) + '</span>') +
         '</div></div>' +
-        '<div class="quote-character">' + U.escapeHTML(quotes.character || 'Your character') + '</div>' +
       '</div>' +
       '<div class="quote-body">' +
         '<blockquote>' + quoteText(item.text, item.emphasis) + '</blockquote>' +
@@ -111,19 +114,59 @@
 
   function openQuoteEditor() {
     const quotes = PH.state.quotes;
-    const background = quotes.background || {};
-    let portraitCrop = normalizeQuoteCrop(quotes.imageCrop, quotes.imagePosition);
-    let backgroundCrop = normalizeQuoteCrop(background.crop);
-    let portraitPreview = PH.media.src(quotes.imageId);
-    let backgroundPreview = background.kind === 'image' ? PH.media.src(background.value) : '';
     const rows = quotes.items.slice();
+    /* Per-quote image, crop and background live beside the DOM so each slot is
+       edited on its own instead of sharing one image for every quote. */
+    const rowDrafts = {};
+    quotes.items.forEach(function (item, index) {
+      const bg = item.background && item.background.kind ? item.background : null;
+      rowDrafts[index] = {
+        item: item,
+        imageId: item.imageId || null,
+        imageCrop: normalizeQuoteCrop(item.imageCrop, quotes.imagePosition),
+        portraitPreview: PH.media.src(item.imageId || ''),
+        pendingImage: null,
+        background: bg,
+        backgroundCrop: normalizeQuoteCrop(bg && bg.crop),
+        backgroundPreview: bg && bg.kind === 'image' ? PH.media.src(bg.value) : '',
+        pendingBackground: null,
+      };
+    });
     const rowHtml = function (item, index) {
-      return '<div class="quote-edit-row" data-quote-row="' + (item ? index : 'new') + '" style="border:1px solid var(--line);border-radius:8px;padding:9px;margin-bottom:7px">' +
-        '<div class="flex" style="margin-bottom:6px"><span class="eyebrow">Quote ' + (index + 1) + '</span>' +
-          (item ? '<button type="button" class="link-btn" data-remove-quote="' + index + '" style="margin-left:auto">' + PH.icon('trash', 'ico-sm') + 'Remove</button>' : '') + '</div>' +
-        '<div class="field" style="margin-bottom:6px"><textarea class="textarea q-text" style="min-height:54px" placeholder="Quote text">' + U.escapeHTML(item ? item.text : '') + '</textarea></div>' +
-        '<div class="form-grid"><div class="field" style="margin:0"><input class="input q-author" placeholder="Author" value="' + U.escapeHTML(item ? item.author : '') + '"></div>' +
-        '<div class="field" style="margin:0"><input class="input q-emphasis" placeholder="Word to emphasise" value="' + U.escapeHTML(item ? item.emphasis || '' : '') + '"></div></div>' +
+      if (!rowDrafts[index]) {
+        rowDrafts[index] = {
+          item: null, imageId: null, imageCrop: normalizeQuoteCrop(null, quotes.imagePosition),
+          portraitPreview: '', pendingImage: null, background: null,
+          backgroundCrop: normalizeQuoteCrop(null), backgroundPreview: '', pendingBackground: null,
+        };
+      }
+      const itemBackground = item && item.background && item.background.kind ? item.background : null;
+      const bgKind = itemBackground ? itemBackground.kind : 'inherit';
+      return '<div class="quote-edit-row" data-quote-row="' + index + '">' +
+        '<div class="quote-row-head"><span class="eyebrow">Quote ' + (index + 1) + '</span>' +
+          (item ? '<button type="button" class="link-btn" data-remove-quote="' + index + '">' + PH.icon('trash', 'ico-sm') + 'Remove</button>' : '') + '</div>' +
+        '<label class="field"><textarea class="textarea q-text" placeholder="Quote text">' + U.escapeHTML(item ? item.text : '') + '</textarea></label>' +
+        '<div class="quote-row-fields">' +
+          '<label class="field"><input class="input q-author" placeholder="Author" value="' + U.escapeHTML(item ? item.author : '') + '"></label>' +
+          '<label class="field"><input class="input q-emphasis" placeholder="Word to emphasise" value="' + U.escapeHTML(item ? item.emphasis || '' : '') + '"></label>' +
+        '</div>' +
+        '<details class="quote-row-assets"><summary>Image and background for this quote</summary>' +
+          '<div class="quote-asset-grid">' +
+            '<div class="field"><label>Quote image</label><input type="file" accept="image/*" class="input q-image" style="padding:7px"></div>' +
+            '<div class="field"><label>Framing</label><button type="button" class="btn sm outline image-crop-action" data-crop-row="' + index + '">' + PH.icon('crop', 'ico-sm') + 'Adjust image area</button></div>' +
+          '</div>' +
+          '<div class="quote-asset-grid">' +
+            '<div class="field"><label>Background</label><div class="select-wrap"><select class="select q-bg-kind">' +
+              '<option value="inherit"' + (bgKind === 'inherit' ? ' selected' : '') + '>Same as banner</option>' +
+              '<option value="none"' + (bgKind === 'none' ? ' selected' : '') + '>Default surface</option>' +
+              '<option value="color"' + (bgKind === 'color' ? ' selected' : '') + '>Solid colour</option>' +
+              '<option value="image"' + (bgKind === 'image' ? ' selected' : '') + '>Image</option>' +
+            '</select></div></div>' +
+            '<div class="field"><label>Colour / image</label><div class="flex"><input type="color" class="q-bg-color" value="' + U.escapeHTML(itemBackground && itemBackground.kind === 'color' ? itemBackground.value : '#141221') + '">' +
+              '<input type="file" accept="image/*" class="input q-bg-file" style="padding:7px"></div></div>' +
+          '</div>' +
+          '<button type="button" class="btn sm outline" data-crop-row-bg="' + index + '">' + PH.icon('crop', 'ico-sm') + 'Adjust background area</button>' +
+        '</details>' +
       '</div>';
     };
     const list = quotes.items.map(rowHtml).join('') + (quotes.items.length < 10 ? rowHtml(null, quotes.items.length) : '');
@@ -136,20 +179,7 @@
           '<option value="classic"' + ((quotes.style || 'classic') === 'classic' ? ' selected' : '') + '>Current portrait and quote</option>' +
           '<option value="challenge"' + (quotes.style === 'challenge' ? ' selected' : '') + '>Challenge cover fade</option>' +
           '<option value="image"' + (quotes.style === 'image' ? ' selected' : '') + '>Full image</option>' +
-        '</select></div><p class="hint">Portrait or background images work best at 1600 × 700 px or larger. The image is cropped to fit.</p></div>' +
-        '<div class="form-grid">' +
-          '<div class="field"><label for="q-portrait">Portrait image</label><input type="file" id="q-portrait" accept="image/*" class="input" style="padding:7px"></div>' +
-          '<div class="field"><label>Portrait framing</label><button type="button" class="btn sm outline" data-crop-quote-portrait' + (quotes.imageId ? '' : ' disabled') + '>' + PH.icon('crop', 'ico-sm') + 'Adjust image area</button></div>' +
-        '</div>' +
-        '<div class="form-grid">' +
-          '<div class="field"><label for="q-bg-kind">Background</label><div class="select-wrap"><select class="select" id="q-bg-kind">' +
-            '<option value="none"' + (!background.kind ? ' selected' : '') + '>Default surface</option>' +
-            '<option value="color"' + (background.kind === 'color' ? ' selected' : '') + '>Solid colour</option>' +
-            '<option value="image"' + (background.kind === 'image' ? ' selected' : '') + '>Image</option>' +
-          '</select></div></div>' +
-          '<div class="field"><label for="q-bg-color">Colour / image</label><div class="flex"><input type="color" id="q-bg-color" value="' + U.escapeHTML(background.kind === 'color' ? background.value : '#141221') + '">' +
-            '<input type="file" id="q-bg-file" accept="image/*" class="input" style="padding:7px"></div><button type="button" class="btn sm outline mt-2" data-crop-quote-background' + (background.kind === 'image' ? '' : ' disabled') + '>' + PH.icon('crop', 'ico-sm') + 'Adjust image area</button></div>' +
-        '</div>' +
+        '</select></div><p class="hint">Each quote has its own image and background — open “Image and background for this quote” in a slot below to set them.</p></div>' +
         '<div class="flex-between" style="margin:16px 0 8px"><span class="eyebrow">Quote slots (' + quotes.items.length + '/10)</span></div>' +
         '<div id="quote-rows">' + list + '</div>',
       actions: [
@@ -160,79 +190,98 @@
         },
       ],
       onMount: function (el) {
-        el.querySelector('#quote-rows').addEventListener('click', function (event) {
+        const rowsEl = el.querySelector('#quote-rows');
+        rowsEl.addEventListener('click', function (event) {
           const remove = event.target.closest('[data-remove-quote]');
-          if (!remove) return;
-          const index = Number(remove.dataset.removeQuote);
-          const row = el.querySelector('[data-quote-row="' + index + '"]');
-          if (row) row.remove();
+          if (remove) {
+            const index = Number(remove.dataset.removeQuote);
+            const row = el.querySelector('[data-quote-row="' + index + '"]');
+            if (row) row.remove();
+            return;
+          }
+          const crop = event.target.closest('[data-crop-row]');
+          if (crop) {
+            const draft = rowDrafts[Number(crop.dataset.cropRow)];
+            if (!draft) return;
+            const preview = draft.portraitPreview || PH.media.src(draft.imageId);
+            if (!preview) { PH.ui.toast('Choose an image for this quote first.', 'err'); return; }
+            draft.portraitPreview = preview;
+            PH.media.openCropper({
+              src: preview, title: 'Adjust quote image', position: draft.imageCrop, aspectRatio: 0.9,
+              onApply: function (position) { draft.imageCrop = position; },
+            });
+            return;
+          }
+          const cropBg = event.target.closest('[data-crop-row-bg]');
+          if (cropBg) {
+            const row = cropBg.closest('[data-quote-row]');
+            const draft = rowDrafts[Number(cropBg.dataset.cropRowBg)];
+            if (!row || !draft) return;
+            if (row.querySelector('.q-bg-kind').value !== 'image') { PH.ui.toast('Choose Image as the background first.', 'err'); return; }
+            if (!draft.backgroundPreview) { PH.ui.toast('Choose a background image first.', 'err'); return; }
+            PH.media.openCropper({
+              src: draft.backgroundPreview, title: 'Adjust quote background', position: draft.backgroundCrop,
+              aspectRatio: window.innerWidth <= 760 ? 1.2 : 3.2,
+              onApply: function (position) { draft.backgroundCrop = position; },
+            });
+          }
         });
-        const portraitInput = el.querySelector('#q-portrait');
-        const backgroundInput = el.querySelector('#q-bg-file');
-        const portraitButton = el.querySelector('[data-crop-quote-portrait]');
-        const backgroundButton = el.querySelector('[data-crop-quote-background]');
-        if (portraitInput) portraitInput.addEventListener('change', async function () {
-          const file = portraitInput.files[0];
-          if (!file) return;
-          portraitPreview = await filePreview(file);
-          portraitButton.disabled = false;
+        rowsEl.addEventListener('change', function (event) {
+          const row = event.target.closest('[data-quote-row]');
+          if (!row) return;
+          const draft = rowDrafts[Number(row.dataset.quoteRow)];
+          if (!draft) return;
+          if (event.target.classList.contains('q-image')) {
+            const file = event.target.files[0];
+            if (!file) return;
+            filePreview(file).then(function (preview) { draft.portraitPreview = preview; draft.pendingImage = file; });
+          } else if (event.target.classList.contains('q-bg-file')) {
+            const file = event.target.files[0];
+            if (!file) return;
+            filePreview(file).then(function (preview) { draft.backgroundPreview = preview; draft.pendingBackground = file; });
+          } else if (event.target.classList.contains('q-bg-color')) {
+            draft.background = { kind: 'color', value: event.target.value };
+          }
         });
-        if (backgroundInput) backgroundInput.addEventListener('change', async function () {
-          const file = backgroundInput.files[0];
-          if (!file) return;
-          backgroundPreview = await filePreview(file);
-          backgroundButton.disabled = el.querySelector('#q-bg-kind').value !== 'image';
-        });
-        el.querySelector('#q-bg-kind').addEventListener('change', function () {
-          backgroundButton.disabled = el.querySelector('#q-bg-kind').value !== 'image' || !backgroundPreview;
-        });
-        portraitButton.onclick = function () {
-          if (!portraitPreview) return;
-          PH.media.openCropper({
-            src: portraitPreview, title: 'Adjust quote portrait', position: portraitCrop, aspectRatio: 0.9,
-            onApply: function (position) { portraitCrop = position; },
-          });
-        };
-        backgroundButton.onclick = function () {
-          if (!backgroundPreview || el.querySelector('#q-bg-kind').value !== 'image') return;
-          PH.media.openCropper({
-            src: backgroundPreview, title: 'Adjust quote background', position: backgroundCrop,
-            aspectRatio: window.innerWidth <= 760 ? 1.2 : 3.2,
-            onApply: function (position) { backgroundCrop = position; },
-          });
-        };
       },
     });
 
     async function saveQuotes(el) {
       const items = [];
-      el.querySelectorAll('[data-quote-row]').forEach(function (row) {
+      const rowNodes = Array.from(el.querySelectorAll('[data-quote-row]'));
+      for (const row of rowNodes) {
         const text = row.querySelector('.q-text').value.trim();
-        if (!text) return;
+        if (!text) continue;
+        const draft = rowDrafts[Number(row.dataset.quoteRow)] || {};
+        let rowImageId = draft.imageId || null;
+        if (draft.pendingImage) rowImageId = (await PH.media.put(draft.pendingImage)).id;
+        const rowKind = row.querySelector('.q-bg-kind') ? row.querySelector('.q-bg-kind').value : 'inherit';
+        const author = row.querySelector('.q-author').value.trim() || 'Unknown';
+        let rowBackground = null;
+        if (rowKind === 'none') rowBackground = null;
+        else if (rowKind === 'color') rowBackground = { kind: 'color', value: row.querySelector('.q-bg-color').value };
+        else if (rowKind === 'image') {
+          if (draft.pendingBackground) rowBackground = { kind: 'image', value: (await PH.media.put(draft.pendingBackground)).id, crop: draft.backgroundCrop };
+          else if (draft.background && draft.background.kind === 'image') rowBackground = Object.assign({}, draft.background, { crop: draft.backgroundCrop });
+          else { PH.ui.toast('Choose a background image for that quote, or switch it back to Same as banner.', 'err'); return false; }
+        } else if (draft.background) {
+          rowBackground = draft.background;
+        }
         items.push({
-          id: U.uid('quote'),
+          id: (draft.item && draft.item.id) || U.uid('quote'),
           text: text,
-          author: row.querySelector('.q-author').value.trim() || 'Unknown',
+          author: author,
+          character: author,
           emphasis: row.querySelector('.q-emphasis').value.trim(),
+          imageId: rowImageId,
+          imageCrop: draft.imageCrop,
+          background: rowBackground,
         });
-      });
-      const portraitFile = el.querySelector('#q-portrait').files[0];
-      let imageId = quotes.imageId;
-      if (portraitFile) {
-        const media = await PH.media.put(portraitFile);
-        imageId = media.id;
       }
-      const kind = el.querySelector('#q-bg-kind').value;
-      let nextBackground = null;
-      if (kind === 'color') nextBackground = { kind: 'color', value: el.querySelector('#q-bg-color').value };
-      if (kind === 'image') {
-        const file = el.querySelector('#q-bg-file').files[0];
-        if (file) {
-          const media = await PH.media.put(file);
-          nextBackground = { kind: 'image', value: media.id, crop: backgroundCrop };
-        } else if (background.kind === 'image') nextBackground = Object.assign({}, background, { crop: backgroundCrop });
-      }
-      PH.state.quotes = { character: (items[0] && items[0].author) || quotes.character || '', imageId: imageId, imageCrop: portraitCrop, background: nextBackground, items: items, style: el.querySelector('#q-style').value, imagePosition: quotes.imagePosition || 'center' };
+      /* The banner-wide portrait/background pickers are gone; every slot above
+         owns its image and background. Quotes saved before this keep their old
+         banner fallback so nothing disappears. */
+      PH.state.quotes = { character: (items[0] && items[0].author) || quotes.character || '', imageId: quotes.imageId || null, imageCrop: quotes.imageCrop, background: quotes.background || null, items: items, style: el.querySelector('#q-style').value, imagePosition: quotes.imagePosition || 'center' };
       PH.state.quoteIndex = Math.min(PH.state.quoteIndex || 0, Math.max(0, items.length - 1));
       PH.store.addInteraction(1);
       PH.store.commit();
@@ -721,8 +770,11 @@
             '<div class="card-actions"><span class="badge">' + focusLabel + '</span></div></div>' +
           '<div class="focus-row">' + PH.charts.gauge({ value: focus.value, label: 'Focus score' }) +
             '<div class="focus-meta"><strong>' + focusLabel + '</strong>' +
-              '<span class="delta ' + (focus.delta < 0 ? 'down' : '') + '">' + (focus.delta === 0 ? 'No change from yesterday' : (focus.delta > 0 ? '+' : '') + focus.delta + '% from yesterday') + '</span>' +
-              '<small>time on site, timer, journal, interactions</small>' +
+              '<span class="delta ' + (focus.delta < 0 ? 'down' : '') + '">' +
+                (focus.reset ? 'Fresh day — the score starts again at 0'
+                  : focus.delta === 0 ? 'No change from yesterday'
+                  : (focus.delta > 0 ? '+' : '') + focus.delta + '% from yesterday') + '</span>' +
+              '<small>time on site, timer, journal, interactions. Resets every day.</small>' +
             '</div>' +
           '</div>' +
         '</article>' +
