@@ -262,6 +262,13 @@ LABEL: '',
     }
     if (kind === 'folder') {
       const handle = await kvGet('rootHandle');
+      if (!handle) {
+        /* The folder choice survived but its handle did not (site data
+           cleared). Private storage takes over instead of a picker. */
+        await connectPrivate();
+        protectStorage();
+        return publicState();
+      }
       if (handle) {
         state.kind = 'folder';
         state.handle = handle;
@@ -276,12 +283,15 @@ LABEL: '',
             state.status = 'ready';
             await ensureDirs();
           } else {
-            state.status = 'permission';
+            /* The browser will not re-grant a folder without a tap. Keep the
+               handle for Settings, but open private storage now so the user
+               never lands on a “reconnect” wall just to use the app. */
             pendingHandle = handle;
+            await connectPrivate();
           }
         } catch (e) {
-          state.status = 'permission';
           pendingHandle = handle;
+          await connectPrivate();
         }
       }
     } else if (kind === 'opfs') {
@@ -403,6 +413,15 @@ LABEL: '',
       out.quota = estimate.quota || 0;
     } catch (e) { /* measuring only */ }
     return out;
+  }
+
+  /* Recover without a picker: private storage first, then the browser store. */
+  async function retry() {
+    if (state.status === 'ready') return publicState();
+    try {
+      await connectPrivate();
+    } catch (e) { /* report below */ }
+    return publicState();
   }
 
   async function requestPersistence() {
@@ -769,6 +788,7 @@ LABEL: '',
     supported: supported,
     persistence: persistence,
     requestPersistence: requestPersistence,
+    retry: retry,
     protectStorage: protectStorage,
     connectFolder: connectFolder,
     connectPrivate: connectPrivate,

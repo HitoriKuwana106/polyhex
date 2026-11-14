@@ -443,10 +443,16 @@
     const days = [];
     for (let i = 0; i < 7; i++) {
       const key = U.addDays(start, i);
+      /* The bar is how much of that day was actually done, not a raw count:
+         six days of 2/5 were all maxing out at full height and hiding the gaps. */
+      const done = PH.scoring.tasksDoneOn(key);
+      const scheduled = PH.scoring.tasksScheduledOn(key);
       days.push({
         key: key,
         label: U.weekdayShort(key).slice(0, 3),
-        value: PH.scoring.tasksDoneOn(key),
+        value: done,
+        scheduled: scheduled,
+        fraction: scheduled ? Math.min(1, done / scheduled) : 0,
         today: key === today,
         future: U.daysBetween(today, key) > 0,
       });
@@ -785,7 +791,7 @@
         '<article class="card">' +
           '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Weekly Progress</span>' +
             '<div class="card-actions"><button class="card-arrow" data-open-calendar aria-label="Open calendar">' + PH.icon('arrow-right', 'ico-sm') + '</button></div></div>' +
-          PH.charts.weekBars({ data: week, max: Math.max(1, Math.max.apply(null, week.map(function (d) { return d.value; }))) }) +
+          PH.charts.weekBars({ data: week }) +
           '<div class="week-summary"><b>' + weekTotal + '</b><span>tasks completed this week</span></div>' +
         '</article>' +
         '<article class="card top-habit">' +

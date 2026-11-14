@@ -486,3 +486,21 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 2px s
 
 /* ============================== print ============================== */
 @media print { .sidebar, .topbar, .drawer, .scrim { display: none !important; } }
+
+/* ============================ boot / loading ============================= */
+.boot-screen {
+  position: fixed; inset: 0; z-index: 300;
+  display: grid; place-content: center; justify-items: center; gap: 10px;
+  background: var(--bg); text-align: center; padding: 24px;
+  transition: opacity .3s ease;
+}
+.boot-screen.boot-done { opacity: 0; pointer-events: none; }
+.boot-ring {
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 2px solid var(--line-2); border-top-color: var(--accent);
+  animation: boot-spin .8s linear infinite;
+}
+@keyframes boot-spin { to { transform: rotate(360deg); } }
+.boot-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.boot-sub { font-size: 11.5px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .boot-ring { animation: none; } }

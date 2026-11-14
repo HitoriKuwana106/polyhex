@@ -332,17 +332,22 @@
   function requireStorage(callback) {
     return function (event) {
       if (PH.storage.state().ready) return callback(event);
-      if (PH.settings) PH.settings.openStorageSetup();
-      toast('Set up storage first — nothing can be saved until then.', 'err');
+      PH.storage.retry().then(function (st) {
+        if (st.ready) { callback(event); return; }
+        toast('This browser is not letting PolyHex save. Allow site data and try again.', 'err');
+      });
       return false;
     };
   }
 
+  /* Storage opens itself on boot, so this is recovery only: a browser that
+     blocks both private storage and the fallback store. No picker required. */
   function storageBanner() {
-    if (PH.storage.state().ready) return '';
+    const st = PH.storage.state();
+    if (st.ready || st.status === 'none') return '';
     return '<div class="storage-note">' + PH.icon('lock') +
-      '<span><strong>Storage not set up.</strong> Nothing can be added or changed on this device yet. Your pages stay viewable.</span>' +
-      '<button class="btn sm primary" data-act="setup-storage">Set up storage</button></div>';
+      '<span><strong>This browser is blocking private storage.</strong> PolyHex works but cannot save until the browser allows site data.</span>' +
+      '<button class="btn sm primary" data-act="setup-storage">Try again</button></div>';
   }
 
   function empty(icon, title, text, actionHtml) {
@@ -357,7 +362,13 @@
   /** Bind anything carrying [data-act="setup-storage"] inside a root. */
   function bindSetup(root) {
     (root || document).querySelectorAll('[data-act="setup-storage"]').forEach(function (btn) {
-      btn.onclick = function () { if (PH.settings) PH.settings.openStorageSetup(); };
+      btn.onclick = function () {
+        PH.storage.retry().then(function (st) {
+          if (st.ready) toast('Storage is ready', 'ok');
+          else toast('Storage is still blocked. Allow site data for this site.', 'err');
+          PH.refresh();
+        });
+      };
     });
   }
 

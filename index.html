@@ -21,6 +21,12 @@
   <link rel="stylesheet" href="styles/pages.css" />
 </head>
 <body>
+  <!-- Shown until private storage is open; boot() removes it. -->
+  <div class="boot-screen" id="boot" aria-live="polite">
+    <span class="boot-ring" aria-hidden="true"></span>
+    <p class="boot-title">Opening your workspace</p>
+    <p class="boot-sub" id="boot-sub">Connecting private storage…</p>
+  </div>
   <div id="root">
     <div class="app" id="app" hidden>
       <aside class="sidebar" aria-label="PolyHex navigation">

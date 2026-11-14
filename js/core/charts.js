@@ -207,8 +207,12 @@
     const max = Math.max(1, opts.max || 1);
     return '<div class="week-bars" role="img" aria-label="' + U.escapeHTML(opts.label || 'Tasks completed each day this week') + '">' +
       data.map(function (d) {
-        const height = Math.round((d.value / max) * 78);
-        return '<div class="week-bar ' + (d.today ? 'today' : '') + (d.value ? ' filled' : '') + '" title="' + U.escapeHTML(d.label) + ': ' + d.value + ' tasks">' +
+        /* Each bar is the day's completion against its own schedule, so a
+           2-of-5 day sits at 40% instead of becoming a full-height line. */
+        const ratio = typeof d.fraction === 'number' ? d.fraction : (d.value / max);
+        const height = Math.round(Math.max(0, Math.min(1, ratio)) * 78);
+        const detail = d.scheduled ? d.value + ' of ' + d.scheduled : String(d.value);
+        return '<div class="week-bar ' + (d.today ? 'today' : '') + (d.value ? ' filled' : '') + '" title="' + U.escapeHTML(d.label) + ': ' + U.escapeHTML(detail) + ' tasks">' +
           '<i style="height:' + Math.max(d.value ? 6 : 4, height) + 'px;opacity:' + (d.future ? '.35' : '1') + '"></i>' +
           '<span class="day-label">' + U.escapeHTML(d.label) + '</span></div>';
       }).join('') + '</div>';

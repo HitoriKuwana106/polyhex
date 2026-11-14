@@ -533,6 +533,22 @@
   }
 
   /* --------------------------------- boot ---------------------------------- */
+  function bootMessage(title, detail) {
+    const el = document.getElementById('boot');
+    if (!el) return;
+    const t = el.querySelector('.boot-title');
+    const d = document.getElementById('boot-sub');
+    if (t && title) t.textContent = title;
+    if (d && detail) d.textContent = detail;
+  }
+
+  function hideBoot() {
+    const el = document.getElementById('boot');
+    if (!el) return;
+    el.classList.add('boot-done');
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
+  }
+
   async function boot() {
     document.getElementById('app').hidden = true;
     document.getElementById('welcome').hidden = true;
@@ -540,7 +556,13 @@
     PH.theme.apply(null, null);
 
     await PH.media.hydrate();
+    bootMessage(null, 'Connecting private storage…');
     await PH.storage.init();
+    if (!PH.storage.state().ready) {
+      /* Never hold the app hostage: it opens read-only with a retry banner. */
+      bootMessage('Private storage is blocked', 'Opening in read-only mode…');
+      await new Promise(function (resolve) { setTimeout(resolve, 700); });
+    }
     // Files in Media/ are the durable copy; pull any the browser lost.
     await PH.media.hydrate();
 
@@ -548,6 +570,7 @@
     const profile = PH.store.profiles().find(function (p) { return p.id === session; });
     if (!session || !profile) {
       showWelcome();
+      hideBoot();
       return;
     }
 
@@ -564,6 +587,7 @@
     PH.scoring.refreshStreakNotice();
     PH.pages.challenges.reconcile();
     renderRoute();
+    hideBoot();
     startActivity();
 
     window.addEventListener('hashchange', function () { renderRoute(); });
