@@ -302,8 +302,10 @@ LABEL: '',
       // Nothing chosen yet: private storage needs no picker, so the workspace is
       // ready on first run and still ready the next time the app opens.
       await connectPrivate();
+      protectStorage();
       return publicState();
     }
+    protectStorage();
     emit();
     return publicState();
   }
@@ -384,7 +386,41 @@ LABEL: '',
     return {
       folder: typeof window.showDirectoryPicker === 'function',
       opfs: !!(navigator.storage && navigator.storage.getDirectory),
+      persist: !!(navigator.storage && navigator.storage.persist),
     };
+  }
+
+  /* Browsers may evict site data when the device runs low on space. Asking for
+     persistent storage marks this origin as worth keeping, so a phone that
+     opens PolyHex tomorrow still finds the workspace instead of a setup card. */
+  async function persistence() {
+    const out = { supported: !!(navigator.storage && navigator.storage.persist), persisted: false, usage: 0, quota: 0 };
+    if (!out.supported) return out;
+    try { out.persisted = await navigator.storage.persisted(); } catch (e) { /* measuring only */ }
+    try {
+      const estimate = await navigator.storage.estimate();
+      out.usage = estimate.usage || 0;
+      out.quota = estimate.quota || 0;
+    } catch (e) { /* measuring only */ }
+    return out;
+  }
+
+  async function requestPersistence() {
+    if (!(navigator.storage && navigator.storage.persist)) return false;
+    try {
+      if (await navigator.storage.persisted()) return true;
+      return await navigator.storage.persist();
+    } catch (e) { return false; }
+  }
+
+  /* Chrome grants this silently for installed / regularly used sites. It is a
+     best-effort call, so a refusal just leaves the Settings button visible. */
+  function protectStorage() {
+    if (!(navigator.storage && navigator.storage.persist)) return;
+    navigator.storage.persisted().then(function (already) {
+      if (!already) return navigator.storage.persist();
+      return already;
+    }).catch(function () { /* the Settings section reports it */ });
   }
 
   async function readDir(path) { return backend().readDir(path || ''); }
@@ -731,6 +767,9 @@ LABEL: '',
     onChange: function (fn) { listeners.push(fn); },
     init: init,
     supported: supported,
+    persistence: persistence,
+    requestPersistence: requestPersistence,
+    protectStorage: protectStorage,
     connectFolder: connectFolder,
     connectPrivate: connectPrivate,
     reconnect: reconnect,

@@ -31,6 +31,73 @@
     if (node) node.textContent = stats.files + (stats.files === 1 ? ' file' : ' files') + ' · ' + formatBytes(stats.bytes);
   }
 
+  /* What the app is allowed to use on this device, in one place. The browser
+     owns these switches; the rows report their real state and offer the one
+     tap each one needs. */
+  function permissionsSectionHtml() {
+    return '<section class="drawer-section" id="section-permissions">' +
+      '<h3>Permissions</h3>' +
+      '<p class="sub">Storage stays on this device. Nothing is requested until you allow it.</p>' +
+      '<div class="perm-list">' +
+        '<div class="perm-row"><span class="perm-ico">' + PH.icon('bell') + '</span>' +
+          '<div class="perm-copy"><b>Notifications</b><span id="perm-notify">Checking…</span></div>' +
+          '<button class="btn sm outline" data-perm-notify>Allow</button></div>' +
+        '<div class="perm-row"><span class="perm-ico">' + PH.icon('lock') + '</span>' +
+          '<div class="perm-copy"><b>Storage protection</b><span id="perm-storage">Checking…</span></div>' +
+          '<button class="btn sm outline" data-perm-persist>Protect</button></div>' +
+        '<div class="perm-row"><span class="perm-ico">' + PH.icon('folder') + '</span>' +
+          '<div class="perm-copy"><b>Files & media</b><span id="perm-files">Checking…</span></div>' +
+          '<button class="btn sm outline" data-perm-files>Choose folder</button></div>' +
+      '</div>' +
+      '<p class="hint mt-2">Notifications get a system entry in Android app permissions. Files and photos are handed over per pick by the browser, so no separate system switch exists for them.</p>' +
+    '</section>';
+  }
+
+  function bindPermissions(root) {
+    const notify = root.querySelector('#perm-notify');
+    const storage = root.querySelector('#perm-storage');
+    const files = root.querySelector('#perm-files');
+    const persistBtn = root.querySelector('[data-perm-persist]');
+    const filesBtn = root.querySelector('[data-perm-files]');
+
+    const refresh = async function () {
+      if (notify && PH.push) notify.textContent = pushStatusText(await PH.push.permission());
+      if (storage) {
+        const p = await PH.storage.persistence();
+        storage.textContent = !p.supported
+          ? 'This browser cannot lock site data. Keep an export of the workspace.'
+          : p.persisted
+            ? 'Persistent — the browser will not clear PolyHex data to free space.'
+            : 'Best effort — the browser may clear it when the device is low. Press Protect once and it stays.';
+        if (persistBtn) persistBtn.hidden = !p.supported || p.persisted;
+      }
+      if (files) {
+        const s = PH.storage.state();
+        files.textContent = s.kind === 'folder'
+          ? 'Allowed — PolyHex reads and writes the folder you picked.'
+          : s.kind
+            ? 'On demand — the browser gives PolyHex its private folder and asks per image you pick.'
+            : 'No storage yet. Set it up once and it stays on this device.';
+        if (filesBtn) filesBtn.hidden = !PH.storage.supported().folder;
+      }
+    };
+    refresh();
+
+    const allowNotify = root.querySelector('[data-perm-notify]');
+    if (allowNotify && PH.push) allowNotify.onclick = async function () {
+      const result = await PH.push.requestPermission();
+      if (result === 'granted' && PH.push.scheduleBackground) PH.push.scheduleBackground();
+      await refresh();
+      PH.ui.toast(result === 'granted' ? 'Notifications allowed' : 'Permission not granted', result === 'granted' ? 'ok' : 'err');
+    };
+    if (persistBtn) persistBtn.onclick = async function () {
+      const granted = await PH.storage.requestPersistence();
+      await refresh();
+      PH.ui.toast(granted ? 'Storage protected — it will not be cleared' : 'The browser did not grant persistence yet', granted ? 'ok' : 'err');
+    };
+    if (filesBtn) filesBtn.onclick = function () { chooseFolder(); };
+  }
+
   function storageSectionHtml() {
     const st = PH.storage.state();
     const support = PH.storage.supported();
@@ -735,6 +802,7 @@
         customizeHtml() +
         appearanceHtml() +
         pushSectionHtml() +
+        permissionsSectionHtml() +
         widgetsSectionHtml() +
         '<section class="drawer-section" id="section-storage">' +
           '<h3>Local Storage Configuration</h3>' +
@@ -751,6 +819,7 @@
     bindReminders(drawer);
     bindWidgets(drawer);
     bindWebPush(drawer);
+    bindPermissions(drawer);
   }
 
   function openSettings(options) {

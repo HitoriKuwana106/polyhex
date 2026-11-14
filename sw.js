@@ -1,6 +1,11 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v4';
+const VERSION = 'polyhex-v5';
+/* Absolute URLs so Android can fetch the artwork even when the app was closed
+   when the notification fired. A relative path resolves against the worker, but
+   the icon loader is not the worker and a miss falls back to the blue bell. */
+const ICON_URL = new URL('assets/icon-192.png', self.location.href).href;
+const BADGE_URL = new URL('assets/badge-96.png', self.location.href).href;
 const CORE = [
   './',
   './index.html',
@@ -43,6 +48,7 @@ const CORE = [
   './assets/mark.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
+  './assets/badge-96.png',
 ];
 
 self.addEventListener('install', function (event) {
@@ -74,8 +80,8 @@ self.addEventListener('push', function (event) {
     self.registration.showNotification(data.title || 'PolyHex', {
       body: data.body || '',
       tag: data.tag || 'polyhex',
-      icon: data.icon || './assets/icon-192.png',
-      badge: './assets/icon-192.png',
+      icon: data.icon || ICON_URL,
+      badge: BADGE_URL,
       data: { url: data.url || './#/home' },
       renotify: false,
     })
@@ -121,8 +127,8 @@ async function runReminderSchedule() {
       return self.registration.showNotification(item.title || 'PolyHex', {
         body: item.body || '',
         tag: item.tag || 'polyhex-background',
-        icon: './assets/icon-192.png',
-        badge: './assets/icon-192.png',
+        icon: ICON_URL,
+        badge: BADGE_URL,
         data: { url: item.url || './#/home' },
       });
     }));

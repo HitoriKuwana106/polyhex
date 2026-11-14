@@ -208,7 +208,7 @@
     return '<div class="week-bars" role="img" aria-label="' + U.escapeHTML(opts.label || 'Tasks completed each day this week') + '">' +
       data.map(function (d) {
         const height = Math.round((d.value / max) * 78);
-        return '<div class="week-bar ' + (d.today ? 'today' : '') + '" title="' + U.escapeHTML(d.label) + ': ' + d.value + ' tasks">' +
+        return '<div class="week-bar ' + (d.today ? 'today' : '') + (d.value ? ' filled' : '') + '" title="' + U.escapeHTML(d.label) + ': ' + d.value + ' tasks">' +
           '<i style="height:' + Math.max(d.value ? 6 : 4, height) + 'px;opacity:' + (d.future ? '.35' : '1') + '"></i>' +
           '<span class="day-label">' + U.escapeHTML(d.label) + '</span></div>';
       }).join('') + '</div>';

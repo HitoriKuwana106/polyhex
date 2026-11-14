@@ -177,18 +177,22 @@
     if (!('Notification' in window) || Notification.permission !== 'granted') return false;
     try {
       const route = item.route === 'home' ? './#/home' : './#/' + item.route;
+      /* Android needs the app icon and a monochrome badge as absolute URLs;
+         a relative one leaves the default blue bell in the status bar. */
+      const iconUrl = new URL('assets/icon-192.png', document.baseURI).href;
+      const badgeUrl = new URL('assets/badge-96.png', document.baseURI).href;
       /* Mobile Chrome refuses `new Notification`; the service worker's
          registration is the only path that works there. */
       if ('serviceWorker' in navigator) {
         const registration = await navigator.serviceWorker.getRegistration();
         if (registration && registration.showNotification) {
           await registration.showNotification(item.title, {
-            body: item.body, tag: 'polyhex-' + item.key, icon: './assets/icon-192.png', data: { url: route },
+            body: item.body, tag: 'polyhex-' + item.key, icon: iconUrl, badge: badgeUrl, data: { url: route },
           });
           return true;
         }
       }
-      const notification = new Notification(item.title, { body: item.body, tag: 'polyhex-' + item.key, icon: 'assets/icon-192.png' });
+      const notification = new Notification(item.title, { body: item.body, tag: 'polyhex-' + item.key, icon: iconUrl, badge: badgeUrl });
       notification.onclick = function () {
         window.focus();
         const hash = item.route === 'home' ? '#/home' : '#/' + item.route;

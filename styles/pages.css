@@ -83,9 +83,13 @@
 .week-bars { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; height: 104px; margin-top: 16px; padding: 0 2px; }
 .week-bar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; justify-content: flex-end; }
 .week-bar i { width: 7px; border-radius: 99px; background: var(--line-2); min-height: 4px; transition: height .3s; display: block; }
-.week-bar.today i { background: var(--accent); }
+/* A day with completed tasks is progress, not an empty placeholder, so it
+   carries the accent too — not just today. */
+.week-bar.today i,
+.week-bar.filled i { background: var(--accent); }
 .week-bar .day-label { font: 500 9px var(--font-mono); color: var(--muted-2); letter-spacing: .04em; }
-.week-bar.today .day-label { color: var(--text); }
+.week-bar.today .day-label,
+.week-bar.filled .day-label { color: var(--text); }
 .week-summary { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 11px; }
 .week-summary b { font: 400 17px var(--font-display); color: var(--text); }
 
@@ -853,15 +857,18 @@
   .challenge-banner { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
   .challenge-actions .open-label { display: none; }
   .challenge-actions .btn.outline { flex: 0 0 auto; padding: 0 9px; }
-  .challenge-lower { grid-template-columns: 1fr; }
-  .cal-lower { grid-template-columns: 1fr; }
-  .analysis-block { grid-template-columns: 1fr; }
+  /* minmax(0, 1fr), never bare 1fr: the habit table and the tracker's
+     title + two actions are wider than a phone, and an auto-minimum grid
+     column let them push every card past the screen edge. */
+  .challenge-lower { grid-template-columns: minmax(0, 1fr); }
+  .cal-lower { grid-template-columns: minmax(0, 1fr); }
+  .analysis-block { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 960px) {
   .quote-hero { grid-template-columns: 210px minmax(0, 1fr); }
   .quote-body { padding-right: 40px; }
-  .challenge-top { grid-template-columns: 1fr; }
+  .challenge-top { grid-template-columns: minmax(0, 1fr); }
   .analysis-block { gap: 14px; }
   .notes-shell { grid-template-columns: 220px minmax(0, 1fr); }
   .note-editor { padding: 20px 26px 90px; }
@@ -1227,4 +1234,32 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .challenge-banner p { font-size: 10.5px; line-height: 1.45; margin: 6px 0 8px; }
   .challenge-banner .banner-actions { display: grid; gap: 6px; }
   .challenge-banner .banner-actions .btn { justify-content: center; min-height: 28px; height: auto; padding: 4px 6px; font-size: 10px; line-height: 1.15; white-space: normal; }
+}
+/* ========================= permission rows (Settings) ==================== */
+.perm-list { display: grid; gap: 8px; margin-top: 10px; }
+.perm-row { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-2); min-width: 0; }
+.perm-ico { flex: none; display: grid; place-items: center; color: var(--muted); }
+.perm-ico .ico { width: 16px; height: 16px; }
+.perm-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.perm-copy b { font-size: 12px; font-weight: 600; color: var(--text); }
+.perm-copy span { font-size: 10.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.perm-row .btn { flex: none; height: 27px; font-size: 10.5px; padding: 0 9px; }
+.perm-row .btn[hidden] { display: none; }
+
+/* ===================== challenge page on a phone ======================== */
+/* Long habit names, rule text and the tracker header must wrap inside the card
+   instead of widening the grid and pushing every card off the right edge. */
+.card { min-width: 0; }
+@media (max-width: 760px) {
+  .card-head { flex-wrap: wrap; row-gap: 6px; }
+  .card-head .card-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .kv { gap: 10px; }
+  .kv b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+  .controls-card .row { gap: 6px; }
+  .controls-card .row .btn { flex: 1 1 0; min-width: 0; height: auto; min-height: 34px; padding: 6px 8px; line-height: 1.2; white-space: normal; text-align: center; justify-content: center; }
+  .controls-card .select-wrap, .controls-card .select { min-width: 0; max-width: 100%; }
+  .week-chart-card .head { flex-wrap: wrap; row-gap: 8px; }
+  .week-chart-card .head .chart-switch { margin-left: 0; }
+  .detail-title-card h1 { overflow-wrap: anywhere; }
+  .rule-row .rtext { overflow-wrap: anywhere; }
 }
