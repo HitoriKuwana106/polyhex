@@ -29,6 +29,30 @@
   }
 
   /* ------------------------------- session UI ------------------------------- */
+  const GENDER_GLYPHS = {
+    male: '<svg viewBox="0 0 24 36" aria-hidden="true"><circle cx="12" cy="4" r="3.1"/><path d="M8.1 9.2h7.8l3.6 6.2-2.7 1.4-.9-1.7V21H8.1v-5.9l-.9 1.7-2.7-1.4 3.6-6.2Z"/><path d="M8.7 21.6h2.9v11H8.7zM12.5 21.6h2.9v11h-2.9z"/></svg>',
+    female: '<svg viewBox="0 0 24 36" aria-hidden="true"><circle cx="12" cy="4" r="3"/><path d="M9.1 9h5.8l2.6 4.3-1.9 1-1.3-1.8 1 4.1-1.3 4h-3.9l-1.3-4 1-4.1-1.3 1.8-1.9-1L9.1 9Z"/><path d="M9.7 21.4h2.1v11H9.7zM12.2 21.4h2.1v11h-2.1z"/></svg>',
+  };
+
+  function genderOption(value, label, note) {
+    return '<button type="button" class="gender-option" role="radio" data-gender="' + value + '" aria-checked="false">' +
+      '<span class="gender-glyph">' + (GENDER_GLYPHS[value] || '') + '</span>' +
+      '<span class="gender-name">' + label + '</span>' +
+      '<span class="gender-note">' + note + '</span>' +
+    '</button>';
+  }
+
+  function bindGenderPick(root, selected) {
+    root.querySelectorAll('.gender-option').forEach(function (button) {
+      button.setAttribute('aria-checked', String(button.dataset.gender === selected));
+      button.onclick = function () {
+        root.querySelectorAll('.gender-option').forEach(function (other) {
+          other.setAttribute('aria-checked', String(other === button));
+        });
+      };
+    });
+  }
+
   function showWelcome() {
     const app = document.getElementById('app');
     const welcome = document.getElementById('welcome');
@@ -42,6 +66,13 @@
         '<p>A calm workspace for challenges, journals, notes and the numbers behind your days. Monochrome until you choose a colour.</p>' +
         '<div class="field mt-4"><label for="welcome-name">What should we call you?</label>' +
           '<input class="input" id="welcome-name" maxlength="40" placeholder="Your name" autocomplete="off" autofocus></div>' +
+        '<div class="field mt-3"><label>Gender</label>' +
+          '<div class="gender-pick" role="radiogroup" aria-label="Gender">' +
+            genderOption('male', 'Male', 'Broader frame') +
+            genderOption('female', 'Female', 'Slimmer frame') +
+          '</div>' +
+          '<p class="hint">Changes the hologram body on Analysis. Everything else stays the same.</p>' +
+        '</div>' +
         '<button class="btn primary block lg" data-create-workspace>Enter your workspace</button>' +
         (profiles.length
           ? '<div class="profile-list">' + profiles.map(function (profile) {
@@ -59,10 +90,13 @@
     PH.hydrateIcons(welcome);
 
     const nameInput = welcome.querySelector('#welcome-name');
+    bindGenderPick(welcome, null);
     const create = function () {
       const name = nameInput.value.trim();
       if (!name) { nameInput.focus(); PH.ui.toast('Add a name for this workspace.', 'err'); return; }
-      PH.store.createProfile(name);
+      const chosen = welcome.querySelector('.gender-option[aria-checked="true"]');
+      if (!chosen) { PH.ui.toast('Choose a body model.', 'err'); return; }
+      PH.store.createProfile(name, null, chosen.dataset.gender);
       location.reload();
     };
     welcome.querySelector('[data-create-workspace]').onclick = create;
@@ -95,6 +129,10 @@
           '<div><strong>' + U.escapeHTML(profile.name) + '</strong><p class="tiny muted mt-1">' + (PH.store.historyChallenges().length) + ' finished challenges · ' + (PH.state.journals || []).length + ' journals</p></div>' +
         '</div>' +
         '<div class="field"><label for="profile-name-input">Name</label><input class="input" id="profile-name-input" value="' + U.escapeHTML(profile.name) + '" maxlength="40"></div>' +
+        '<div class="field"><label>Gender</label><div class="gender-pick" data-profile-gender role="radiogroup" aria-label="Gender">' +
+          genderOption('male', 'Male', 'Broader frame') +
+          genderOption('female', 'Female', 'Slimmer frame') +
+        '</div></div>' +
         '<div class="field"><label for="profile-avatar-file">Avatar</label><input type="file" id="profile-avatar-file" accept="image/*" class="input" style="padding:7px"></div>' +
         '<p class="hint">Log out returns to the welcome screen. Nothing is deleted.</p>',
       actions: [
@@ -107,16 +145,19 @@
         { label: 'Save profile', kind: 'primary', onClick: async function (el) {
           const name = el.querySelector('#profile-name-input').value.trim();
           if (!name) { PH.ui.toast('Name cannot be empty.', 'err'); return false; }
+          const chosen = el.querySelector('[data-profile-gender] .gender-option[aria-checked="true"]');
+          const gender = chosen ? chosen.dataset.gender : (profile.gender || 'male');
           const file = el.querySelector('#profile-avatar-file').files[0];
           let avatarImageId = profile.avatarImageId;
           if (file) avatarImageId = (await PH.media.put(file)).id;
-          PH.store.updateProfile({ name: name, avatarImageId: avatarImageId });
+          PH.store.updateProfile({ name: name, gender: gender, avatarImageId: avatarImageId });
           renderProfileChip();
           PH.refresh();
           PH.ui.toast('Profile saved', 'ok');
         } },
       ],
       onMount: function (el) {
+        bindGenderPick(el.querySelector('[data-profile-gender]'), profile.gender === 'female' ? 'female' : 'male');
         el.querySelector('#profile-avatar-file').addEventListener('change', async function (event) {
           const file = event.target.files[0];
           if (!file) return;
@@ -138,8 +179,20 @@
     const count = ongoingCount();
     const unread = PH.store.notifications().some(function (item) { return item.unread; });
     let left = '';
+    /* On a phone the sidebar is a bottom bar, so the profile lives in the
+       top-left corner of every page. It is display:none on desktop. */
+    {
+      const profile = PH.state.profile || {};
+      const image = PH.media.src(profile.avatarImageId);
+      left += '<button class="profile-chip topbar-profile" data-top="profile" aria-label="Open your profile">' +
+        '<span class="avatar">' + (image ? '<img src="' + image + '" alt="">' : U.escapeHTML(U.initials(profile.name))) + '</span>' +
+      '</button>';
+    }
     if (showChallengeHeader) {
-      left += '<button class="btn outline sm" data-top="history">' + PH.icon('history', 'ico-sm') + '<span class="msg-mobile-hidden">Challenge History</span></button>';
+      /* On the history page this button becomes the way back to Challenges —
+         there is no Home button on that page any more. */
+      const onHistory = route.name === 'history';
+      left += '<button class="btn outline sm" data-top="history">' + PH.icon(onHistory ? 'flag' : 'history', 'ico-sm') + '<span class="msg-mobile-hidden">' + (onHistory ? 'Challenges' : 'Challenge History') + '</span></button>';
       left += '<button class="pill ' + (count ? '' : 'none') + '" data-top="pill" title="' + (count ? 'You have ' + count + ' active challenge' + (count === 1 ? '' : 's') + '.' : 'No active challenges. Start one.') + '">' +
         '<span class="dot ' + (count ? 'green' : '') + '"></span>' +
         (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges') +
@@ -159,8 +212,12 @@
 
   function bindTopbar(route) {
     const topbar = document.getElementById('topbar');
+    const profileButton = topbar.querySelector('[data-top="profile"]');
+    if (profileButton) profileButton.onclick = openProfileModal;
     topbar.querySelector('[data-top="history"]') &&
-      (topbar.querySelector('[data-top="history"]').onclick = function () { go('history'); });
+      (topbar.querySelector('[data-top="history"]').onclick = function () {
+        go(route.name === 'history' ? 'challenges' : 'history');
+      });
     const pill = topbar.querySelector('[data-top="pill"]');
     if (pill) pill.onclick = function () {
       if (ongoingCount()) go('challenges');
@@ -180,7 +237,10 @@
     if (bell) bell.onclick = function () { openNotifications(bell); };
     const gear = topbar.querySelector('[data-top="gear"]');
     if (gear) gear.onclick = function () {
-      if (route.name === 'home' || route.name === 'challenges') PH.settings.pageSettingsHome(gear, route.name);
+      /* History is part of the Challenges page, so its gear offers the same
+         challenge settings instead of dumping the user into customisation. */
+      if (route.name === 'home') PH.settings.pageSettingsHome(gear, 'home');
+      else if (route.name === 'challenges' || route.name === 'history') PH.settings.pageSettingsHome(gear, 'challenges');
       else if (route.name === 'analysis') PH.pages.analysis.pageSettings(gear);
       else PH.settings.openSettings();
     };

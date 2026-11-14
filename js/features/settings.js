@@ -379,6 +379,351 @@
     return PH.theme.rgbToHex({ r: (r + m) * 255, g: (g + m) * 255, b: (b + m) * 255 });
   }
 
+  /* ------------------------------- appearance ------------------------------ */
+  const FONTS_KEY = 'polyhex.fonts.v1';
+  const FONT_FAMILY_KEY = 'polyhex.font.family.v1';
+
+  function savedFonts() {
+    try { return JSON.parse(localStorage.getItem(FONTS_KEY) || '[]') || []; }
+    catch (e) { return []; }
+  }
+
+  function storeFonts(list) {
+    try { localStorage.setItem(FONTS_KEY, JSON.stringify(list)); return true; }
+    catch (e) { return false; }
+  }
+
+  async function registerFont(name, dataUrl) {
+    try {
+      const face = new FontFace(name, 'url(' + dataUrl + ')');
+      await face.load();
+      document.fonts.add(face);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  async function useFont(family) {
+    if (!PH.state.theme) PH.state.theme = {};
+    PH.state.theme.font = family || null;
+    try {
+      if (family) localStorage.setItem(FONT_FAMILY_KEY, family);
+      else localStorage.removeItem(FONT_FAMILY_KEY);
+    } catch (e) { /* private mode */ }
+    if (family) {
+      const saved = savedFonts().find(function (font) { return font.name === family; });
+      if (saved) await registerFont(saved.name, saved.dataUrl);
+    }
+    PH.theme.applyFont(family);
+    if (PH.store.commit) PH.store.commit(); else PH.store.saveNow();
+  }
+
+  /* A font picked earlier survives a reload: register it again before paint. */
+  (function restoreFont() {
+    let family = '';
+    try { family = localStorage.getItem(FONT_FAMILY_KEY) || ''; } catch (e) { family = ''; }
+    if (!family) return;
+    const saved = savedFonts().find(function (font) { return font.name === family; });
+    (saved ? registerFont(family, saved.dataUrl) : Promise.resolve(false)).then(function () {
+      PH.theme.applyFont(family);
+    });
+  })();
+
+  function appearanceHtml() {
+    const mode = PH.theme.preferredMode();
+    const font = theme().font || '';
+    const fonts = savedFonts();
+    const labels = { dark: 'Dark', light: 'Light', system: 'System' };
+    return '<section class="drawer-section" id="section-appearance">' +
+      '<h3>Appearance</h3><p class="sub">Dark, light, or follow the system. Fonts stay on this device.</p>' +
+      '<div class="seg" id="mode-seg" role="group" aria-label="Interface mode">' +
+        ['dark', 'light', 'system'].map(function (value) {
+          return '<button data-mode="' + value + '" class="' + (mode === value ? 'on' : '') + '" aria-pressed="' + (mode === value) + '">' + labels[value] + '</button>';
+        }).join('') +
+      '</div>' +
+      /* Fonts read as a table, the same language as the notification cards. */
+      '<div class="notify-card">' +
+        '<div class="notify-head">' +
+          '<div class="notify-copy"><b>Interface font</b><span>Used across the app. Notes keep their own reading font.</span></div>' +
+        '</div>' +
+        '<div class="flex mt-2" style="gap:6px">' +
+          '<input class="input" id="font-family" value="' + U.escapeHTML(font) + '" placeholder="Inter, Georgia, any family" aria-label="Interface font family">' +
+          '<button class="btn sm primary" data-font-apply>Apply</button>' +
+        '</div>' +
+        '<div class="notify-list">' +
+          '<div class="notify-row">' +
+            '<div class="notify-copy"><b>Add your own font</b><span>.woff2, .woff, .ttf or .otf · up to 2 MB, kept on this device.</span></div>' +
+            '<label class="btn outline sm font-pick">Choose file<input class="sr-only" id="font-file" type="file" accept=".woff2,.woff,.ttf,.otf"></label>' +
+            '<span class="font-file-name" id="font-file-name">No file chosen</span>' +
+          '</div>' +
+          (fonts.length
+            ? fonts.map(function (item) {
+                const inUse = (theme().font || '') === item.name;
+                return '<div class="notify-row font-row">' +
+                  '<div class="notify-copy"><b style="font-family:\'' + U.escapeHTML(item.name) + '\'">' + U.escapeHTML(item.name) + '</b>' +
+                    '<span>' + (inUse ? 'In use' : 'Saved on this device') + '</span></div>' +
+                  '<button class="link-btn' + (inUse ? ' accent' : '') + '" data-font-use="' + U.escapeHTML(item.name) + '">' + (inUse ? 'Applied' : 'Use') + '</button>' +
+                  '<button class="link-btn danger" data-font-remove="' + U.escapeHTML(item.name) + '">Remove</button>' +
+                '</div>';
+              }).join('')
+            : '<div class="notify-row"><div class="notify-copy"><b>No custom fonts yet</b><span>Load a font file above and it appears here.</span></div></div>') +
+        '</div>' +
+        '<div class="notify-actions"><button class="link-btn" data-font-reset>Reset to the default font</button></div>' +
+      '</div>' +
+    '</section>';
+  }
+
+  function bindAppearance(root) {
+    root.querySelectorAll('[data-mode]').forEach(function (btn) {
+      btn.onclick = function () {
+        const mode = btn.dataset.mode;
+        PH.theme.applyMode(mode);
+        PH.theme.apply(theme().accent, theme().wallpaper);
+        if (!PH.state.theme) PH.state.theme = {};
+        PH.state.theme.mode = mode;
+        if (PH.store.commit) PH.store.commit(); else PH.store.saveNow();
+        renderDrawer();
+        PH.ui.toast(mode === 'system' ? 'Following the system appearance' : mode.charAt(0).toUpperCase() + mode.slice(1) + ' mode on', 'ok');
+      };
+    });
+
+    const applyBtn = root.querySelector('[data-font-apply]');
+    if (applyBtn) applyBtn.onclick = async function () {
+      const input = root.querySelector('#font-family');
+      const family = input.value.trim();
+      await useFont(family || null);
+      PH.ui.toast(family ? 'Font set to ' + family : 'Default font restored', 'ok');
+      renderDrawer();
+    };
+
+    const fileInput = root.querySelector('#font-file');
+    if (fileInput) fileInput.onchange = function () {
+      const file = fileInput.files[0];
+      if (!file) return;
+      const fileLabel = root.querySelector('#font-file-name');
+      if (fileLabel) fileLabel.textContent = file.name;
+      if (file.size > 2 * 1024 * 1024) { PH.ui.toast('Keep font files under 2 MB for device storage.', 'err'); return; }
+      const reader = new FileReader();
+      reader.onload = async function () {
+        const name = String(file.name || 'Custom').replace(/\.[^.]+$/, '');
+        const list = savedFonts().filter(function (font) { return font.name !== name; });
+        list.push({ name: name, dataUrl: reader.result });
+        if (!storeFonts(list)) { PH.ui.toast('This device is out of space for fonts.', 'err'); return; }
+        await useFont(name);
+        PH.ui.toast('“' + name + '” added and applied', 'ok');
+        renderDrawer();
+      };
+      reader.readAsDataURL(file);
+    };
+
+    root.querySelectorAll('[data-font-use]').forEach(function (btn) {
+      btn.onclick = async function () {
+        await useFont(btn.dataset.fontUse);
+        PH.ui.toast(btn.dataset.fontUse + ' applied', 'ok');
+        renderDrawer();
+      };
+    });
+    root.querySelectorAll('[data-font-remove]').forEach(function (btn) {
+      btn.onclick = async function () {
+        const name = btn.dataset.fontRemove;
+        storeFonts(savedFonts().filter(function (font) { return font.name !== name; }));
+        if ((theme().font || '') === name) await useFont(null);
+        PH.ui.toast(name + ' removed', 'ok');
+        renderDrawer();
+      };
+    });
+    const reset = root.querySelector('[data-font-reset]');
+    if (reset) reset.onclick = async function () {
+      await useFont(null);
+      renderDrawer();
+    };
+  }
+
+  /* ------------------------------- reminders ------------------------------- */
+  function pushSectionHtml() {
+    if (!PH.push) return '';
+    const data = PH.push.prefs();
+    const rows = [
+      ['streak', 'Streak', 'One task keeps it alive today.'],
+      ['consistency', 'Consistency', 'Your score so far, in plain words.'],
+      ['tasks', 'Tasks left', 'What is still open before the day closes.'],
+      ['quote', 'Daily quote', 'One line to carry with you.'],
+      ['events', 'Today’s events', 'Calendar entries, with a little buffer.'],
+      ['journal', 'Journal', 'Two lines if nothing is written yet.'],
+      ['challenge', 'Challenge ahead', 'A nudge 3–6 days before it starts.'],
+    ];
+    return '<section class="drawer-section" id="section-notifications">' +
+      '<h3>Notifications</h3><p class="sub">Reminders written like a person: a streak, a score, a quote, a nudge to journal.</p>' +
+      '<div class="notify-card">' +
+        '<div class="notify-head"><div class="notify-copy"><b>Reminders on this device</b>' +
+          '<span>While PolyHex is open. An installed copy also checks in the background when the system allows it.</span></div>' +
+          '<label class="switch"><input type="checkbox" data-push-enabled' + (data.enabled ? ' checked' : '') + '><span class="track"></span></label></div>' +
+        '<div class="notify-list">' +
+          rows.map(function (row) {
+            return '<div class="notify-row"><span class="notify-dot"></span>' +
+              '<div class="notify-copy"><b>' + row[1] + '</b><span>' + row[2] + '</span></div>' +
+              '<label class="switch"><input type="checkbox" data-push-key="' + row[0] + '"' + (data[row[0]] !== false ? ' checked' : '') + '><span class="track"></span></label></div>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="notify-card">' +
+        '<div class="notify-head"><div class="notify-copy"><b>Permission</b><span id="push-status">Checking permission…</span></div></div>' +
+        '<div class="notify-actions">' +
+          '<button class="btn sm outline" data-push-permission>Allow on this device</button>' +
+          '<button class="btn sm primary" data-push-test>Send a test</button>' +
+        '</div>' +
+      '</div>' +
+      webPushHtml() +
+    '</section>';
+  }
+
+  function webPushHtml() {
+    if (!PH.webpush) return '';
+    const cfg = PH.webpush.config();
+    return '<details id="push-server" class="notify-card notify-advanced">' +
+      '<summary><b>Background push</b><span class="tiny muted">Optional · the reliable way to reach a closed app</span></summary>' +
+      '<div class="notify-body">' +
+      '<p class="hint">Installed copies already try a background check. For push that always arrives, deploy the small Worker in <code>cloudflare/</code> once to your own Cloudflare account and enter its address and key here.</p>' +
+      '<div class="field"><label for="push-endpoint">Worker URL</label><input class="input" id="push-endpoint" placeholder="https://polyhex-push.account.workers.dev" value="' + U.escapeHTML(cfg.endpoint) + '"></div>' +
+      '<div class="field"><label for="push-key">VAPID public key</label><input class="input" id="push-key" placeholder="BEl…" value="' + U.escapeHTML(cfg.publicKey) + '"></div>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm outline" data-webpush-save>Save</button>' +
+        '<button class="btn sm primary" data-webpush-enable>Turn on</button>' +
+        '<button class="btn sm ghost" data-webpush-test>Server test</button>' +
+        '<button class="btn sm ghost" data-webpush-off>Turn off</button>' +
+      '</div>' +
+      '<p class="hint mt-2" id="webpush-status">Checking…</p>' +
+      '</div></details>';
+  }
+
+  function pushStatusText(permission) {
+    if (permission === 'granted') return 'Allowed on this device. Reminders can reach you; to keep the permission, keep PolyHex installed and allow notifications in the app’s system settings.';
+    if (permission === 'denied') return 'Blocked by the browser or OS. Re-allow notifications for this site in site or device settings.';
+    if (permission === 'unsupported') return 'This browser has no notification support. The native build does.';
+    return 'Not allowed yet. Press “Allow on this device”, then enable reminders.';
+  }
+
+  function bindReminders(root) {
+    if (!PH.push) return;
+    const status = root.querySelector('#push-status');
+    const refresh = async function () {
+      if (!status) return;
+      status.textContent = pushStatusText(await PH.push.permission());
+    };
+    refresh();
+
+    const enabled = root.querySelector('[data-push-enabled]');
+    if (enabled) enabled.onchange = async function () {
+      PH.push.savePrefs({ enabled: enabled.checked });
+      if (enabled.checked) {
+        const permission = await PH.push.permission();
+        if (permission !== 'granted') await PH.push.requestPermission();
+        PH.push.start();
+        if (PH.push.scheduleBackground) PH.push.scheduleBackground();
+        PH.ui.toast('Reminders on. They will read like a person wrote them.', 'ok');
+      } else {
+        PH.push.stop();
+        PH.ui.toast('Reminders off', 'ok');
+      }
+      refresh();
+    };
+
+    root.querySelectorAll('[data-push-key]').forEach(function (input) {
+      input.onchange = function () {
+        const patch = {};
+        patch[input.dataset.pushKey] = input.checked;
+        PH.push.savePrefs(patch);
+      };
+    });
+
+    const allow = root.querySelector('[data-push-permission]');
+    if (allow) allow.onclick = async function () {
+      const permission = await PH.push.requestPermission();
+      if (permission === 'granted' && PH.push.scheduleBackground) PH.push.scheduleBackground();
+      refresh();
+      PH.ui.toast(permission === 'granted' ? 'Notifications allowed' : 'Permission not granted', permission === 'granted' ? 'ok' : 'err');
+    };
+
+    const test = root.querySelector('[data-push-test]');
+    if (test) test.onclick = async function () {
+      const items = PH.push.build(new Date());
+      if (!items.length) { PH.ui.toast('Nothing to remind you about right now.', 'ok'); return; }
+      const delivered = await PH.push.show(items[0]);
+      if (!delivered) { refresh(); PH.ui.toast('Allow notifications first.', 'err'); return; }
+      PH.ui.toast('Test reminder sent', 'ok');
+    };
+  }
+
+  /* --------------------------------- widgets ------------------------------- */
+  function widgetsSectionHtml() {
+    return '<section class="drawer-section" id="section-widgets">' +
+      '<h3>Widgets</h3><p class="sub">Home-screen widgets are not ready yet.</p>' +
+      '<div class="feature-soon">' +
+        '<span class="badge">Feature still in construct</span>' +
+        '<p>Consistency, goals, tracker and quote widgets will arrive in a later update. Your data is untouched; nothing here is lost.</p>' +
+      '</div>' +
+    '</section>';
+  }
+
+  function bindWidgets(root) {
+    const panel = root.querySelector('#widgets-panel');
+    if (!panel || !PH.widgets) return;
+    PH.widgets.render(panel);
+  }
+
+  function bindWebPush(root) {
+    const section = root.querySelector('#section-notifications');
+    if (!section || !PH.webpush) return;
+    const status = root.querySelector('#webpush-status');
+    const refresh = async function () {
+      if (!status) return;
+      const info = await PH.webpush.status();
+      if (!info.supported) status.textContent = 'This browser cannot receive background push. In-app reminders still work.';
+      else if (!info.configured) status.textContent = 'Not configured. Add the Worker URL and public key, then turn it on.';
+      else if (info.subscribed) status.textContent = 'Connected. Reminders are scheduled on the Worker.';
+      else status.textContent = 'Configured. Turn it on to subscribe this device.';
+    };
+    refresh();
+
+    const save = root.querySelector('[data-webpush-save]');
+    if (save) save.onclick = function () {
+      const endpoint = root.querySelector('#push-endpoint').value.trim();
+      const publicKey = root.querySelector('#push-key').value.trim();
+      PH.webpush.saveConfig({ endpoint: endpoint, publicKey: publicKey });
+      refresh();
+      PH.ui.toast(endpoint && publicKey ? 'Cloudflare push saved' : 'Add both the URL and the public key', endpoint && publicKey ? 'ok' : 'err');
+    };
+
+    const enableButton = root.querySelector('[data-webpush-enable]');
+    if (enableButton) enableButton.onclick = async function () {
+      enableButton.disabled = true;
+      try {
+        await PH.webpush.enable();
+        PH.ui.toast('Cloudflare push is on for this device', 'ok');
+      } catch (error) {
+        const message = String((error && error.message) || '');
+        if (message === 'not-configured') PH.ui.toast('Save the Worker URL and public key first.', 'err');
+        else if (message === 'permission-denied') PH.ui.toast('Notifications are blocked for this site.', 'err');
+        else if (message === 'unsupported') PH.ui.toast('This browser cannot use push.', 'err');
+        else PH.ui.toast('Push could not start: ' + message, 'err');
+      }
+      enableButton.disabled = false;
+      refresh();
+    };
+
+    const off = root.querySelector('[data-webpush-off]');
+    if (off) off.onclick = async function () {
+      await PH.webpush.disable();
+      PH.ui.toast('Cloudflare push is off', 'ok');
+      refresh();
+    };
+
+    const testServer = root.querySelector('[data-webpush-test]');
+    if (testServer) testServer.onclick = async function () {
+      try { await PH.webpush.test(); PH.ui.toast('Test push sent from the Worker', 'ok'); }
+      catch (error) { PH.ui.toast('Server test failed: ' + ((error && error.message) || 'unknown'), 'err'); }
+    };
+  }
+
   /* --------------------------------- drawer -------------------------------- */
   function renderDrawer() {
     const drawer = document.getElementById('drawer');
@@ -388,6 +733,9 @@
       '<div class="drawer-head"><h2>Settings</h2><button class="modal-close" data-close-drawer aria-label="Close settings">' + PH.icon('close') + '</button></div>' +
       '<div class="drawer-body">' +
         customizeHtml() +
+        appearanceHtml() +
+        pushSectionHtml() +
+        widgetsSectionHtml() +
         '<section class="drawer-section" id="section-storage">' +
           '<h3>Local Storage Configuration</h3>' +
           '<p class="sub">One root folder. The app makes the subfolders.</p>' +
@@ -399,6 +747,10 @@
     drawer.querySelector('[data-close-drawer]').onclick = closeSettings;
     bindCustomize(drawer);
     bindStorage(drawer);
+    bindAppearance(drawer);
+    bindReminders(drawer);
+    bindWidgets(drawer);
+    bindWebPush(drawer);
   }
 
   function openSettings(options) {

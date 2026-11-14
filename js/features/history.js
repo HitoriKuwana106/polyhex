@@ -20,7 +20,6 @@
         '<div class="page-head">' +
           '<div class="grow"><h1 class="page-title">Challenge <span class="accent-word">history</span></h1>' +
           '<p class="page-sub">Everything you finished, and everything that finished you. Kept until you delete it.</p></div>' +
-          '<div class="head-actions"><button class="btn outline" data-back-home>' + PH.icon('chevron-left', 'ico-sm') + 'Home</button></div>' +
         '</div>' +
         (finished.length
           ? '<div class="history-list">' + finished.map(function (challenge) {
@@ -32,25 +31,31 @@
               const coverTranslateX = (50 - coverX) * (coverZoom - 1);
               const coverTranslateY = (50 - coverY) * (coverZoom - 1);
               const status = statusLabel(challenge);
-              return '<article class="history-card">' +
-                '<div class="history-cover">' + (cover ? '<img src="' + cover + '" alt="" style="object-position:' + coverX + '% ' + coverY + '%;transform:translate(' + coverTranslateX + '%,' + coverTranslateY + '%) scale(' + coverZoom + ');transform-origin:center">' : '<div class="cover-fallback">' + PH.icon('history') + '</div>') + '</div>' +
-                '<div class="history-main">' +
-                  '<h3>' + U.escapeHTML(challenge.title) + '</h3>' +
-                  '<div class="flex wrap" style="gap:6px">' +
-                    '<span class="badge ' + (challenge.status === 'completed' ? 'success' : challenge.status === 'failed' ? 'danger' : '') + '">' + status + '</span>' +
-                    '<span class="badge">' + PH.store.TYPE_LABELS[challenge.type] + '</span>' +
-                    '<span class="tiny muted">' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day-year') + '</span>' +
-                  '</div>' +
-                  (challenge.reason ? '<div class="tiny muted">' + U.escapeHTML(challenge.reason) + '</div>' : '') +
+              /* Same card as the live Challenges page: the cover fills the left
+                 side and the copy sits beside it, never on top of it. */
+              return '<article class="challenge-card history-card' + (challenge.term === 'short' ? ' short' : '') + '">' +
+                '<button class="challenge-cover" data-view-history="' + challenge.id + '" aria-label="View ' + U.escapeHTML(challenge.title) + '">' +
+                  (cover ? '<img src="' + cover + '" alt="" style="object-position:' + coverX + '% ' + coverY + '%;transform:translate(' + coverTranslateX + '%,' + coverTranslateY + '%) scale(' + coverZoom + ');transform-origin:center">' : '<span class="cover-fallback">' + PH.icon('history') + '</span>') +
+                '</button>' +
+                '<div class="challenge-info">' +
+                  '<span class="challenge-term ' + (challenge.status === 'completed' ? 'accent' : '') + '">' + status + '</span>' +
+                  '<h3 title="' + U.escapeHTML(challenge.title) + '">' + U.escapeHTML(challenge.title) + '</h3>' +
+                  '<span class="challenge-type">' + PH.icon(challenge.type === 'habit' ? 'list' : challenge.type === 'bucket' ? 'target' : challenge.type === 'skill' ? 'timer' : 'analysis', 'ico-sm') + U.escapeHTML(PH.store.TYPE_LABELS[challenge.type] || '') + '</span>' +
+                  '<span class="challenge-weeks">' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day-year') + '</span>' +
+                  /* The live card always fills this second meta slot (week · days
+                     left); history fills it with why the challenge ended so the
+                     copy keeps the same height and rhythm. */
+                  '<span class="challenge-weeks">' + (challenge.reason
+                    ? U.escapeHTML(challenge.reason)
+                    : 'Ended ' + U.fmtDate(U.dateKey(new Date(challenge.endedAt || challenge.end)), 'month-day')) + '</span>' +
+                  '<div class="challenge-actions"><button class="btn outline sm" data-view-history="' + challenge.id + '" aria-label="View ' + U.escapeHTML(challenge.title) + '"><span class="open-label">View Challenge</span>' + PH.icon('arrow-right', 'ico-sm') + '</button></div>' +
                 '</div>' +
-                '<div class="history-actions"><button class="btn outline" data-view-history="' + challenge.id + '">View Challenge ' + PH.icon('arrow-right', 'ico-sm') + '</button></div>' +
               '</article>';
             }).join('') + '</div>'
           : PH.ui.empty('history', 'No finished challenges yet', 'Press Challenge complete or Challenge failed and it lands here with its cover, rules and tracker intact.')) +
         '';
 
       PH.hydrateIcons(el);
-      el.querySelector('[data-back-home]').onclick = function () { PH.go('home'); };
       el.querySelectorAll('[data-view-history]').forEach(function (btn) {
         btn.onclick = function () { PH.go('history/' + btn.dataset.viewHistory); };
       });

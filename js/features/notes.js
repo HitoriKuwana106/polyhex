@@ -6,6 +6,33 @@
   PH.pages = PH.pages || {};
 
   const VAULT = 'Poly Notes';
+  const SPACES_ROOT = 'Spaces';
+
+  /* Poly Notes owns spaces, and every space is its own vault folder. The first
+     space keeps the original 'Poly Notes' folder so notes already on disk are
+     never moved; new spaces get their own folder under 'Spaces/'. */
+  function spacesList() {
+    if (!Array.isArray(PH.state.spaces)) PH.state.spaces = [];
+    if (!PH.state.spaces.length) {
+      PH.state.spaces.push({ id: 'space_default', name: VAULT, folder: VAULT });
+    }
+    PH.state.spaces.forEach(function (space) {
+      if (!space.folder) space.folder = SPACES_ROOT + '/' + U.safeFileName(space.name);
+    });
+    if (!PH.state.activeSpaceId || !PH.state.spaces.some(function (space) { return space.id === PH.state.activeSpaceId; })) {
+      PH.state.activeSpaceId = PH.state.spaces[0].id;
+    }
+    return PH.state.spaces;
+  }
+
+  function activeSpace() {
+    const list = spacesList();
+    return list.find(function (space) { return space.id === PH.state.activeSpaceId; }) || list[0];
+  }
+
+  /* Every note path is built from this root, so switching space switches the
+     whole vault: tree, index, graph and every write. */
+  function vaultRoot() { return activeSpace().folder; }
   const moduleState = {
     tree: null,
     counts: { files: 0, folders: 0 },
@@ -18,6 +45,10 @@
     historyIndex: -1,
     reading: false,
   };
+
+  /* A drag on the tree must not also register as a click on the row it
+     started from, so dropping swallows taps for a moment afterwards. */
+  let treeClickGuard = 0;
 
   function state() { return PH.state; }
   function notesState() { return PH.state.notes; }
@@ -37,15 +68,26 @@
           node.children.push({ name: entry.name.replace(/\.md$/i, ''), path: childPath, kind: 'note' });
         }
       }
+      const mode = notesState().sort || 'name';
+      const editedAt = function (node) {
+        if (node.kind !== 'note') return 0;
+        const entry = (notesState().index || []).find(function (item) { return item.path === node.path; });
+        return entry && entry.updated ? new Date(entry.updated).getTime() : 0;
+      };
       node.children.sort(function (a, b) {
-        if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+        if (mode === 'updated') {
+          const diff = editedAt(b) - editedAt(a);
+          if (diff) return diff;
+        } else if (a.kind !== b.kind) {
+          return a.kind === 'directory' ? -1 : 1;
+        }
         return a.name.localeCompare(b.name);
       });
       return node;
     }
     moduleState.loading = true;
     try {
-      const root = await walk(VAULT, 0);
+      const root = await walk(vaultRoot(), 0);
       moduleState.tree = root;
       moduleState.counts = countTree(root);
       moduleState.error = '';
@@ -135,7 +177,9 @@
         const open = isExpanded(child.path);
         const hasChildren = child.children.length > 0;
         return '<div data-tree-node="' + U.escapeHTML(child.path) + '">' +
-          '<button class="tree-row ' + (open ? 'open' : '') + '" data-toggle-dir="' + U.escapeHTML(child.path) + '" aria-expanded="' + open + '" title="' + U.escapeHTML(child.path) + '">' +
+          '<button class="tree-row ' + (open ? 'open' : '') + '" data-toggle-dir="' + U.escapeHTML(child.path) + '"' +
+            ' data-node-path="' + U.escapeHTML(child.path) + '" data-node-kind="directory" draggable="true"' +
+            ' aria-expanded="' + open + '" title="' + U.escapeHTML(child.path) + '">' +
             '<span class="chev">' + (hasChildren ? PH.icon('chevron-right') : '') + '</span>' +
             PH.icon('folder') +
             '<span class="name">' + U.escapeHTML(child.name) + '</span>' +
@@ -144,23 +188,50 @@
         '</div>';
       }
       const active = notesState().openPath === child.path && notesState().view === 'note';
-      return '<button class="tree-row ' + (active ? 'active' : '') + '" data-open-note="' + U.escapeHTML(child.path) + '" title="' + U.escapeHTML(child.path) + '" style="padding-left:' + (8 + depth * 6) + 'px">' +
+      return '<button class="tree-row ' + (active ? 'active' : '') + '" data-open-note="' + U.escapeHTML(child.path) + '"' +
+        ' data-node-path="' + U.escapeHTML(child.path) + '" data-node-kind="note" draggable="true"' +
+        ' title="' + U.escapeHTML(child.path) + '" style="padding-left:' + (8 + depth * 6) + 'px">' +
         '<span class="chev"></span>' + PH.icon('note') + '<span class="name">' + U.escapeHTML(child.name) + '</span></button>';
     }).join('');
+  }
+
+  function draftRowHtml() {
+    const title = (moduleState.draft && moduleState.draft.title) || 'Untitled draft';
+    return '<div class="tree-row draft" id="draft-row" title="Draft — not saved to the vault yet">' +
+      PH.icon('note') +
+      '<span class="name" id="draft-row-label">' + U.escapeHTML(title) + '</span>' +
+      '<span class="draft-tag">draft</span></div>';
   }
 
   function renderExplorer() {
     const explorer = document.getElementById('notes-tree');
     if (!explorer) return;
+    /* Auto-reveal keeps the open note visible by expanding its ancestors. */
+    if (notesState().autoReveal && notesState().openPath) {
+      const parts = String(notesState().openPath).split('/');
+      const list = expandedList();
+      let changed = false;
+      for (let i = 2; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/');
+        if (list.indexOf(dir) === -1) { list.push(dir); changed = true; }
+      }
+      if (changed) PH.store.saveNow();
+    }
     const root = moduleState.tree;
-    if (!root) { explorer.innerHTML = '<div class="empty" style="padding:20px 8px">' + PH.icon('folder') + '<span class="small">Loading vault…</span></div>'; return; }
+    const draftHtml = moduleState.draft ? draftRowHtml() : '';
+    /* A permanent, quiet row at the foot of the tree: drop anything on it to
+       move it back to the top of the vault. */
+    const rootDropHtml = '<div class="tree-root-drop" id="tree-root-drop">' +
+      PH.icon('folder', 'ico-sm') + '<span>Move to vault root</span></div>';
+    if (!root) { explorer.innerHTML = draftHtml + '<div class="empty" style="padding:20px 8px">' + PH.icon('folder') + '<span class="small">Loading vault…</span></div>'; return; }
     if (!root.children.length) {
-      explorer.innerHTML = '<div class="empty" style="padding:22px 8px">' + PH.icon('note') + '<strong>Empty vault</strong><p>Create the first category, then a note. Everything stays in your folder as Markdown.</p></div>';
+      explorer.innerHTML = draftHtml + '<div class="empty" style="padding:22px 8px">' + PH.icon('note') + '<strong>Empty vault</strong><p>Create the first category, then a note. Everything stays in your folder as Markdown.</p></div>' + rootDropHtml;
     } else {
-      explorer.innerHTML = treeHtml(root, 0);
+      explorer.innerHTML = draftHtml + treeHtml(root, 0) + rootDropHtml;
     }
     explorer.querySelectorAll('[data-toggle-dir]').forEach(function (btn) {
-      btn.onclick = function () {
+      btn.onclick = function (event) {
+        if (Date.now() < treeClickGuard) { event.preventDefault(); return; }
         const path = btn.dataset.toggleDir;
         const list = expandedList();
         const at = list.indexOf(path);
@@ -170,40 +241,322 @@
       };
     });
     explorer.querySelectorAll('[data-open-note]').forEach(function (btn) {
-      btn.onclick = function () { openNote(btn.dataset.openNote); };
+      btn.onclick = function (event) {
+        if (Date.now() < treeClickGuard) { event.preventDefault(); return; }
+        openNote(btn.dataset.openNote);
+      };
     });
+    bindTreeDnD(explorer);
+    bindTreeTouch(explorer);
     if (notesState().openPath) {
       const active = explorer.querySelector('.tree-row.active');
       if (active) setTimeout(function () { active.scrollIntoView({ block: 'nearest' }); }, 20);
     }
     const vname = document.getElementById('vault-name');
-    if (vname) vname.textContent = VAULT;
+    if (vname) vname.textContent = activeSpace().name;
     const vcount = document.getElementById('vault-count');
     if (vcount) vcount.textContent = moduleState.counts.files + ' files, ' + moduleState.counts.folders + ' folders';
+  }
+
+  /* ------------------------------ tree drag-drop ---------------------------- */
+  /* Moving a note or a folder is a storage operation, so the state that points
+     at paths has to be rewritten to match: the open note, the tabs, the
+     expanded folders, the note index and the back/forward history. */
+  function remapPath(value, from, to) {
+    if (!value) return value;
+    if (value === from) return to;
+    if (value.indexOf(from + '/') === 0) return to + value.slice(from.length);
+    return value;
+  }
+
+  function applyPathMove(from, to) {
+    const ns = notesState();
+    ns.openPath = remapPath(ns.openPath, from, to);
+    ns.tabs = (ns.tabs || []).map(function (tab) { return remapPath(tab, from, to); });
+    ns.expanded = expandedList().map(function (path) { return remapPath(path, from, to); })
+      .filter(function (path, index, list) { return list.indexOf(path) === index; });
+    (ns.index || []).forEach(function (entry) {
+      entry.path = remapPath(entry.path, from, to);
+      const bits = entry.path.split('/');
+      entry.category = bits[1] || '';
+      entry.folder = bits.slice(2, -1).join('/');
+    });
+    moduleState.history = (moduleState.history || []).map(function (path) { return remapPath(path, from, to); });
+    PH.store.saveNow();
+  }
+
+  /* Dropping onto a folder moves into it; dropping onto a note moves beside it,
+     which is what people expect from a file manager. */
+  function treeDropTarget(row) {
+    if (!row) return null;
+    if (row.dataset.nodeKind === 'directory') return row.dataset.nodePath;
+    return row.dataset.nodePath.split('/').slice(0, -1).join('/');
+  }
+
+  function canDropInto(fromPath, toDir) {
+    if (!fromPath) return false;
+    const dest = toDir || vaultRoot();
+    if (fromPath === dest) return false;
+    if (fromPath.split('/').slice(0, -1).join('/') === dest) return false;   // already there
+    if (dest === fromPath || dest.indexOf(fromPath + '/') === 0) return false; // into itself
+    return true;
+  }
+
+  function dropLabel(dest) {
+    if (!dest || dest === vaultRoot()) return 'the vault root';
+    return '“' + dest.split('/').pop() + '”';
+  }
+
+  async function moveTreeNode(from, toDir) {
+    if (!from) return;
+    const dest = toDir || vaultRoot();
+    if (!canDropInto(from, dest)) return;
+    const beforeOpen = notesState().openPath;
+    try {
+      const result = await PH.storage.movePath(from, dest);
+      if (result.unchanged) return;
+      applyPathMove(result.from, result.to);
+      expandFolder(dest);
+      await loadTree();
+      renderExplorer();
+      if (notesState().view === 'graph') renderGraph();
+      else if (notesState().openPath && notesState().openPath !== beforeOpen) {
+        openNote(notesState().openPath, { skipHistory: true });
+      }
+      PH.ui.toast('Moved “' + result.from.split('/').pop() + '” to ' + dropLabel(dest) + '.', 'ok');
+    } catch (error) {
+      PH.ui.toast(error.message || 'Could not move that.', 'err');
+    }
+  }
+
+  /* Mouse path: native HTML5 drag and drop. The row carries the path on
+     dragstart, folder rows and the root bar are the drop targets. */
+  function bindTreeDnD(explorer) {
+    let dragging = null;
+
+    function clearMarks() {
+      explorer.querySelectorAll('.drag-source, .drop-into, .drop-blocked').forEach(function (el) {
+        el.classList.remove('drag-source', 'drop-into', 'drop-blocked');
+      });
+      explorer.classList.remove('dragging');
+    }
+
+    function startDrag(row) {
+      clearMarks();
+      dragging = row.dataset.nodePath;
+      explorer.classList.add('dragging');
+      row.classList.add('drag-source');
+      explorer.querySelectorAll('[data-node-path]').forEach(function (other) {
+        if (!canDropInto(dragging, treeDropTarget(other))) other.classList.add('drop-blocked');
+      });
+    }
+
+    function endDrag() {
+      dragging = null;
+      treeClickGuard = Date.now() + 200;
+      clearMarks();
+    }
+
+    function markTarget(row) {
+      if (row.classList.contains('drop-into')) return;
+      explorer.querySelectorAll('.drop-into').forEach(function (el) { el.classList.remove('drop-into'); });
+      row.classList.add('drop-into');
+    }
+
+    explorer.querySelectorAll('[data-node-path]').forEach(function (row) {
+      row.addEventListener('dragstart', function (event) {
+        startDrag(row);
+        event.dataTransfer.effectAllowed = 'move';
+        try { event.dataTransfer.setData('text/plain', dragging); } catch (e) { /* some browsers refuse */ }
+      });
+      row.addEventListener('dragend', endDrag);
+      row.addEventListener('dragover', function (event) {
+        if (!dragging || !canDropInto(dragging, treeDropTarget(row))) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
+        markTarget(row);
+      });
+      row.addEventListener('dragleave', function () { row.classList.remove('drop-into'); });
+      row.addEventListener('drop', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const from = dragging;
+        const dest = treeDropTarget(row);
+        endDrag();
+        if (from && canDropInto(from, dest)) moveTreeNode(from, dest);
+      });
+    });
+
+    const zone = explorer.querySelector('#tree-root-drop');
+    if (zone) {
+      zone.addEventListener('dragover', function (event) {
+        if (!dragging || !canDropInto(dragging, vaultRoot())) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
+        markTarget(zone);
+      });
+      zone.addEventListener('dragleave', function () { zone.classList.remove('drop-into'); });
+      zone.addEventListener('drop', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const from = dragging;
+        endDrag();
+        if (from && canDropInto(from, vaultRoot())) moveTreeNode(from, vaultRoot());
+      });
+    }
+
+    /* Empty space under the tree means the vault root too. */
+    explorer.addEventListener('dragover', function (event) {
+      if (event.target !== explorer || !dragging || !canDropInto(dragging, vaultRoot())) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      explorer.classList.add('drop-root');
+    });
+    explorer.addEventListener('dragleave', function (event) {
+      if (event.target === explorer) explorer.classList.remove('drop-root');
+    });
+    explorer.addEventListener('drop', function (event) {
+      if (event.target !== explorer) return;
+      event.preventDefault();
+      explorer.classList.remove('drop-root');
+      const from = dragging;
+      endDrag();
+      if (from && canDropInto(from, vaultRoot())) moveTreeNode(from, vaultRoot());
+    });
+  }
+
+  /* Touch path: dragstart never fires from a finger, so a long press lifts the
+     row into a floating ghost that follows the finger and highlights whatever
+     folder it is over. */
+  function bindTreeTouch(explorer) {
+    const HOLD_MS = 380;
+    const MOVE_TOLERANCE = 10;
+    let hold = null;
+    let drag = null;
+    let ghost = null;
+    let target = null;   // { el, dest }
+
+    function moveGhost(x, y) {
+      if (!ghost) return;
+      ghost.style.left = x + 'px';
+      ghost.style.top = y + 'px';
+    }
+
+    function clearTarget() {
+      explorer.querySelectorAll('.drop-into').forEach(function (el) { el.classList.remove('drop-into'); });
+      target = null;
+    }
+
+    function reset() {
+      if (hold) { clearTimeout(hold.timer); hold = null; }
+      drag = null;
+      if (ghost) { ghost.remove(); ghost = null; }
+      explorer.classList.remove('touch-dragging', 'dragging', 'drop-root');
+      clearTarget();
+    }
+
+    explorer.addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'mouse') return;
+      const row = event.target.closest ? event.target.closest('[data-node-path]') : null;
+      if (!row) return;
+      if (hold) { clearTimeout(hold.timer); hold = null; }
+      hold = { row: row, x: event.clientX, y: event.clientY, pointerId: event.pointerId, timer: null };
+      hold.timer = setTimeout(function () {
+        const lifted = hold;
+        hold = null;
+        if (!lifted || !document.body.contains(lifted.row)) return;
+        drag = { path: lifted.row.dataset.nodePath };
+        explorer.classList.add('touch-dragging', 'dragging');
+        lifted.row.classList.add('drag-source');
+        ghost = document.createElement('div');
+        ghost.className = 'tree-drag-ghost';
+        const nameEl = lifted.row.querySelector('.name');
+        ghost.textContent = nameEl ? nameEl.textContent : lifted.row.dataset.nodePath;
+        document.body.appendChild(ghost);
+        moveGhost(lifted.x, lifted.y);
+        try { lifted.row.setPointerCapture(lifted.pointerId); } catch (e) { /* older browsers */ }
+        if (navigator.vibrate) { try { navigator.vibrate(10); } catch (e) { /* optional */ } }
+      }, HOLD_MS);
+    });
+
+    explorer.addEventListener('pointermove', function (event) {
+      if (hold) {
+        /* The finger moved before the hold completed: that is a scroll. */
+        if (Math.abs(event.clientX - hold.x) > MOVE_TOLERANCE || Math.abs(event.clientY - hold.y) > MOVE_TOLERANCE) {
+          clearTimeout(hold.timer);
+          hold = null;
+        }
+        return;
+      }      if (!drag) return;
+      event.preventDefault();
+      moveGhost(event.clientX, event.clientY);
+      const el = document.elementFromPoint(event.clientX, event.clientY);
+      const row = el && el.closest ? el.closest('[data-node-path]') : null;
+      const zone = el && el.closest ? el.closest('#tree-root-drop') : null;
+      let dest = null;
+      if (row) dest = treeDropTarget(row);
+      else if (zone || (el && el.id === 'notes-tree')) dest = vaultRoot();
+      if (dest === null || !canDropInto(drag.path, dest)) { clearTarget(); return; }
+      if (target && target.dest === dest) return;
+      clearTarget();
+      const mark = row || zone;
+      if (mark) mark.classList.add('drop-into');
+      target = { el: mark, dest: dest };
+    }, { passive: false });
+
+    explorer.addEventListener('pointerup', function () {
+      const from = drag ? drag.path : null;
+      const dest = target ? target.dest : null;
+      reset();
+      if (from && dest != null && canDropInto(from, dest)) {
+        treeClickGuard = Date.now() + 400;
+        moveTreeNode(from, dest);
+      } else if (from) {
+        treeClickGuard = Date.now() + 400;
+      }
+    });
+
+    explorer.addEventListener('pointercancel', function () {
+      const from = drag ? drag.path : null;
+      reset();
+      if (from) treeClickGuard = Date.now() + 400;
+    });
+
+    /* Once a row has been lifted, the gesture belongs to the drag and not to
+       the scroller. Pointer events cannot veto scrolling — only a non-passive
+       touchmove can — so without this the browser scrolls, cancels the pointer
+       and the drop never happens. */
+    explorer.addEventListener('touchmove', function (event) {
+      if (drag) event.preventDefault();
+    }, { passive: false });
   }
 
   function shellHtml() {
     return '<div class="notes-shell ' + (notesState().sidebarCollapsed ? 'collapsed' : '') + '" id="notes-shell">' +
       '<aside class="notes-side" aria-label="Vault explorer">' +
         '<div class="notes-side-head"><span class="grow">Explorer</span>' +
-          '<button class="icon-btn" data-notes="new-category" aria-label="New category" style="width:26px;height:26px">' + PH.icon('folder-plus', 'ico-sm') + '</button>' +
-          '<button class="icon-btn" data-notes="new-note" aria-label="New note" style="width:26px;height:26px">' + PH.icon('note-plus', 'ico-sm') + '</button>' +
+          '<button class="icon-btn side-close" data-notes="close-side" aria-label="Close explorer" title="Close explorer">' + PH.icon('close', 'ico-sm') + '</button>' +
+          '<button class="icon-btn" data-notes="new-folder" aria-label="New folder" title="New folder" style="width:26px;height:26px">' + PH.icon('folder-plus', 'ico-sm') + '</button>' +
+          '<button class="icon-btn" data-notes="new-note" aria-label="New note" title="New note" style="width:26px;height:26px">' + PH.icon('note-plus', 'ico-sm') + '</button>' +
         '</div>' +
         '<div class="explorer" id="notes-tree"></div>' +
+        /* Only the view tools live under the tree. Adding a note or a folder
+           belongs above it, and the Files/Graph switch belongs in the top
+           tabs — repeating them here is what made the rail feel crowded. */
         '<div class="notes-toolbar">' +
-          '<button data-notes="new-note" title="New note" aria-label="New note">' + PH.icon('note-plus') + '</button>' +
-          '<button data-notes="new-folder" title="New folder" aria-label="New folder">' + PH.icon('folder-plus') + '</button>' +
           '<button data-notes="sort" title="Sort order" aria-label="Sort order">' + PH.icon('sort') + '</button>' +
           '<button data-notes="reveal" title="Auto-reveal current file" aria-label="Auto-reveal current file">' + PH.icon('target') + '</button>' +
           '<button data-notes="expand" title="Expand or collapse all" aria-label="Expand or collapse all">' + PH.icon('expand') + '</button>' +
         '</div>' +
-        '<div class="notes-viewline"><div class="notes-view-switch">' +
-          '<button data-view="files" class="' + (notesState().view !== 'graph' ? 'on' : '') + '">Files</button>' +
-          '<button data-view="graph" class="' + (notesState().view === 'graph' ? 'on' : '') + '">Graph</button>' +
-        '</div></div>' +
-        '<div class="notes-vault">' + PH.icon('folder', 'ico-sm') +
-          '<span class="vname" id="vault-name">' + VAULT + '</span>' +
-          '<span class="vcount" id="vault-count"></span>' +
+        '<div class="notes-vault">' +
+          '<button class="notes-space-btn" data-notes="space" aria-label="Change space" title="Change space">' +
+            PH.icon('folder', 'ico-sm') +
+            '<span class="vname" id="vault-name">' + U.escapeHTML(activeSpace().name) + '</span>' +
+            '<span class="vcount" id="vault-count"></span>' +
+            PH.icon('chevron-down', 'ico-sm') +
+          '</button>' +
           '<button data-notes="settings" aria-label="Vault settings">' + PH.icon('gear', 'ico-sm') + '</button>' +
         '</div>' +
       '</aside>' +
@@ -211,8 +564,16 @@
         '<div class="notes-topbar">' +
           '<button class="icon-btn" data-notes="toggle-side" aria-label="Toggle explorer">' + PH.icon('menu') + '</button>' +
           '<button class="icon-btn" data-notes="toggle-rail" aria-label="Pane layout">' + PH.icon('layout') + '</button>' +
+          '<div class="notes-view-switch notes-topbar-view">' +
+            '<button data-view="files" class="' + (notesState().view !== 'graph' ? 'on' : '') + '">Files</button>' +
+            (notesState().modules.graph !== false
+              ? '<button data-view="graph" class="' + (notesState().view === 'graph' ? 'on' : '') + '">Graph</button>'
+              : '') +
+          '</div>' +
           '<div class="grow"></div>' +
-          '<label class="search">' + PH.icon('search') + '<input id="notes-search" placeholder="Search notes…" aria-label="Search notes"></label>' +
+          (notesState().modules.search !== false
+            ? '<label class="search">' + PH.icon('search') + '<input id="notes-search" placeholder="Search notes…" aria-label="Search notes"></label>'
+            : '') +
           '<button class="icon-btn" data-notes="modules" aria-label="Modules">' + PH.icon('modules') + '</button>' +
           '<button class="icon-btn" data-notes="settings" aria-label="Settings">' + PH.icon('gear') + '</button>' +
           '<button class="icon-btn" data-notes="capture" aria-label="Quick capture">' + PH.icon('capture') + '</button>' +
@@ -224,7 +585,7 @@
           '<button data-notes="search" aria-label="Search notes">' + PH.icon('search') + '</button>' +
           '<button data-notes="new-note" aria-label="New note">' + PH.icon('plus') + '</button>' +
           '<span class="sep"></span>' +
-          '<button data-notes="tabs" aria-label="Open tabs">' + PH.icon('note') + '<span class="tab-count">' + (notesState().tabs || []).length + '</span></button>' +
+          '<button data-notes="tabs" aria-label="Open tabs"><span class="tab-count">' + (notesState().tabs || []).length + '</span></button>' +
           '<button data-notes="menu" aria-label="Notes menu">' + PH.icon('menu') + '</button>' +
         '</div>' +
       '</section>' +
@@ -238,14 +599,28 @@
         if (action === 'new-note' || action === 'capture') return openDraft();
         if (action === 'new-category') return createCategory();
         if (action === 'new-folder') return createFolder();
+        if (action === 'space') return openSpaces();
         if (action === 'settings') return PH.settings.openSettings();
         if (action === 'modules') return openModules();
         if (action === 'search') return openSearch();
         if (action === 'tabs') return openTabs();
         if (action === 'toggle-side') return toggleSidebar();
+        if (action === 'close-side') {
+          const shell = document.getElementById('notes-shell');
+          if (shell) shell.classList.remove('side-open');
+          return;
+        }
         if (action === 'toggle-rail') return toggleRail();
         if (action === 'sort') return sortMenu(btn);
-        if (action === 'reveal') return PH.ui.toast('Auto-reveal is on: opening a note expands its folder.', 'ok');
+        if (action === 'reveal') {
+          notesState().autoReveal = !notesState().autoReveal;
+          PH.store.saveNow();
+          renderExplorer();
+          PH.ui.toast(notesState().autoReveal
+            ? 'Auto-reveal is on: the open note is expanded and scrolled into view.'
+            : 'Auto-reveal is off.', 'ok');
+          return;
+        }
         if (action === 'expand') return toggleExpandAll();
         if (action === 'menu') return notesMenu(btn);
         if (action === 'back') return historyMove(-1);
@@ -256,6 +631,7 @@
       btn.onclick = function () {
         notesState().view = btn.dataset.view === 'graph' ? 'graph' : 'note';
         PH.store.saveNow();
+        syncViewSwitch();
         refreshCanvas();
       };
     });
@@ -269,12 +645,23 @@
   }
 
   /* ------------------------------- canvas views ----------------------------- */
+  /* Files/Graph lives in two places (sidebar and top bar). Both copies have to
+     follow the state, otherwise the button you just pressed stays unlit. */
+  function syncViewSwitch() {
+    const graph = notesState().view === 'graph';
+    document.querySelectorAll('[data-view]').forEach(function (btn) {
+      btn.classList.toggle('on', (btn.dataset.view === 'graph') === graph);
+    });
+  }
+
   function refreshCanvas() {
     const shell = document.getElementById('notes-shell');
+    /* A module that has been switched off cannot stay on screen. */
+    if (notesState().view === 'graph' && notesState().modules.graph === false) notesState().view = 'note';
     if (shell) {
       shell.classList.toggle('collapsed', !!notesState().sidebarCollapsed);
-      shell.classList.toggle('side-open', false);
     }
+    syncViewSwitch();
     const main = document.getElementById('notes-main');
     if (main) main.classList.toggle('rail-open', !!notesState().railOpen);
     renderExplorer();
@@ -290,11 +677,11 @@
       '<div class="empty" style="max-width:420px">' + PH.icon('note') +
         '<strong>Nothing open</strong>' +
         '<p>Pick a note in the explorer, open the graph, or capture a thought with Draft Mode.</p>' +
-        '<div class="flex" style="gap:8px"><button class="btn primary sm" data-empty-new>New note</button>' +
+        '<div class="flex" style="gap:8px"><button class="btn primary sm" data-empty-space>Create space</button>' +
         '<button class="btn outline sm" data-empty-graph>Graph view</button></div>' +
       '</div></div>';
-    const newBtn = canvas.querySelector('[data-empty-new]');
-    if (newBtn) newBtn.onclick = openDraft;
+    const newBtn = canvas.querySelector('[data-empty-space]');
+    if (newBtn) newBtn.onclick = createSpace;
     const graphBtn = canvas.querySelector('[data-empty-graph]');
     if (graphBtn) graphBtn.onclick = function () { notesState().view = 'graph'; PH.store.saveNow(); refreshCanvas(); };
   }
@@ -303,6 +690,13 @@
   async function openNote(path, options) {
     const opts = options || {};
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
+    /* On a phone the explorer is an overlay. If it stays open after picking a
+       note, the note and its toolbar are trapped behind it — close it so the
+       page underneath is usable. */
+    if (window.innerWidth <= 760) {
+      const shell = document.getElementById('notes-shell');
+      if (shell) shell.classList.remove('side-open');
+    }
     let raw = '';
     try { raw = await PH.storage.readFile(path); }
     catch (error) {
@@ -334,7 +728,7 @@
         '</div>' +
         '<input class="note-title-input" id="note-title" value="' + U.escapeHTML(title) + '" aria-label="Note title" maxlength="120">' +
         '<div class="note-meta">' +
-          '<span>' + U.escapeHTML(path.replace(VAULT + '/', '')) + '</span><span>·</span>' +
+          '<span>' + U.escapeHTML(path.replace(vaultRoot() + '/', '')) + '</span><span>·</span>' +
           '<span id="note-save-state">' + (moduleState.saveIndicator || 'Saved') + '</span><span>·</span>' +
           '<span id="note-words">0 words</span>' +
           '<span style="margin-left:auto"></span>' +
@@ -356,6 +750,17 @@
     });
     moduleState.editor = controller;
 
+    /* A [[wikilink]] is rendered as a span with the target note in data-note.
+       Clicking it opens that note; clicking one that has no note yet creates
+       it next to the current note, so a link is never a dead end. */
+    mount.addEventListener('click', function (event) {
+      const link = event.target.closest ? event.target.closest('.wikilink') : null;
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openWikiTarget(link.dataset.note || link.textContent, currentPath);
+    });
+
     const titleInput = canvas.querySelector('#note-title');
     titleInput.addEventListener('change', function () { saveNote(true); });
 
@@ -367,7 +772,7 @@
       const files = await PH.ui.pickFiles('image/*');
       if (!files.length) return;
       const media = await PH.media.put(files[0]);
-      const assetPath = VAULT + '/assets/cover-' + U.slugify(title) + '-' + Date.now() + '.jpg';
+      const assetPath = vaultRoot() + '/assets/cover-' + U.slugify(title) + '-' + Date.now() + '.jpg';
       try {
         await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl));
       } catch (e) { /* keep the account copy */ }
@@ -384,7 +789,7 @@
           const files = await PH.ui.pickFiles('image/*');
           if (!files.length) return;
           const media = await PH.media.put(files[0]);
-          const assetPath = VAULT + '/assets/' + U.safeFileName(media.name || 'image') + '-' + Date.now() + '.jpg';
+          const assetPath = vaultRoot() + '/assets/' + U.safeFileName(media.name || 'image') + '-' + Date.now() + '.jpg';
           try { await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl)); } catch (e) { /* ignore */ }
           controller.insertHtml('<img alt="' + U.escapeHTML(media.name || 'image') + '" src="' + media.dataUrl + '" data-src="' + assetPath + '">');
         } else if (kind === 'link') {
@@ -394,7 +799,7 @@
           if (!normalized) { PH.ui.toast('That URL is not valid.', 'err'); return; }
           controller.insertHtml('<a href="' + normalized + '" target="_blank" rel="noopener">' + U.escapeHTML(U.hostOf(normalized) || normalized) + '</a>');
         } else if (kind === 'wiki') {
-          controller.insertHtml('[[ ]]');
+          controller.insertHtml('[[<span data-caret-marker></span>]]', { caretMarker: '[data-caret-marker]' });
         }
       };
     });
@@ -440,12 +845,47 @@
       }
       const entryIndex = (notesState().index || []).find(function (entry) { return entry.path === target; });
       if (entryIndex) { entryIndex.title = titleValue; entryIndex.updated = new Date().toISOString(); }
+      /* Any [[wikilink]] pointing at a note that does not exist yet gets that
+         note created next to this one, so a link is never dead. */
+      const createdLinks = await ensureLinkedNotes(markdown, target);
+      if (createdLinks.length) {
+        PH.ui.toast('Created ' + createdLinks.length + ' linked note' + (createdLinks.length === 1 ? '' : 's') + ': ' + createdLinks.join(', '), 'ok');
+      }
       moduleState.saveIndicator = 'Saved ' + U.clockLabel(new Date());
       const indicator = document.getElementById('note-save-state');
       if (indicator) indicator.textContent = moduleState.saveIndicator;
       renderRail(target);
       PH.store.saveNow();
-      if (rename) { await loadTree(); renderExplorer(); }
+      if (rename || createdLinks.length) { await loadTree(); renderExplorer(); }
+    }
+
+    /* Create the notes a freshly saved note links to. Targets are matched by
+       name, the same way the graph resolves wiki edges. */
+    async function ensureLinkedNotes(markdown, fromPath) {
+      const matches = String(markdown).match(/\[\[([^\]]+)\]\]/g) || [];
+      if (!matches.length) return [];
+      const folder = String(fromPath).split('/').slice(0, -1).join('/');
+      const known = new Set((notesState().index || []).map(function (entry) { return String(entry.title).toLowerCase(); }));
+      (function walk(node) {
+        (node.children || []).forEach(function (child) {
+          if (child.kind === 'note') known.add(String(child.name).toLowerCase());
+          else walk(child);
+        });
+      })(moduleState.tree || { children: [] });
+      const created = [];
+      for (const raw of matches) {
+        const target = raw.slice(2, -2).split('|')[0].replace(/#.*$/, '').trim();
+        if (!target) continue;
+        const key = target.toLowerCase();
+        if (known.has(key)) continue;
+        const linkedPath = folder + '/' + U.safeFileName(target) + '.md';
+        try {
+          await PH.storage.writeFile(linkedPath, '---\ntitle: "' + target.replace(/"/g, '\\"') + '"\n---\n\n');
+          known.add(key);
+          created.push(target);
+        } catch (error) { /* one bad link must not fail the save */ }
+      }
+      return created;
     }
 
     function scheduleSave(savePath, cover) {
@@ -469,6 +909,62 @@
       index.push(entry);
     }
     return entry;
+  }
+
+  /* Resolve a [[wikilink]] target to a real note. The title the link shows is
+     matched first, then the file name, then the tree — the index is capped, so
+     a note beyond the cap would otherwise look like a dead link. */
+  function findNoteByTitle(title) {
+    const key = String(title || '').trim().toLowerCase();
+    if (!key) return null;
+    const entries = notesState().index || [];
+    const byTitle = entries.find(function (entry) { return String(entry.title).toLowerCase() === key; });
+    if (byTitle) return byTitle.path;
+    const byName = entries.find(function (entry) {
+      return entry.path.split('/').pop().replace(/\.md$/i, '').toLowerCase() === key;
+    });
+    if (byName) return byName.path;
+    let found = null;
+    (function walk(node) {
+      (node.children || []).forEach(function (child) {
+        if (found) return;
+        if (child.kind === 'note') {
+          if (String(child.name).toLowerCase() === key) found = child.path;
+        } else walk(child);
+      });
+    })(moduleState.tree || { children: [] });
+    return found;
+  }
+
+  /* Follow a wikilink: an existing note opens, a missing one is created beside
+     the note that linked to it. A link is never a dead end. */
+  async function openWikiTarget(title, fromPath) {
+    const name = String(title || '').trim();
+    if (!name) return;
+    const existing = findNoteByTitle(name);
+    if (existing) return openNote(existing);
+    if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
+    const source = fromPath || notesState().openPath || '';
+    const folder = source ? source.split('/').slice(0, -1).join('/') : vaultRoot();
+    const safe = U.safeFileName(name) || 'Untitled';
+    let target = folder + '/' + safe + '.md';
+    let counter = 2;
+    while (await PH.storage.exists(target) && counter < 200) {
+      target = folder + '/' + safe + ' ' + counter + '.md';
+      counter += 1;
+    }
+    try {
+      await PH.storage.writeFile(target, '---\ntitle: "' + name.replace(/"/g, '\\"') + '"\n---\n\n');
+    } catch (error) {
+      PH.ui.toast('Could not create that note: ' + error.message, 'err');
+      return;
+    }
+    ensureIndexEntry(target, name);
+    expandFolder(folder);
+    await loadTree();
+    renderExplorer();
+    PH.ui.toast('Created “' + name + '”', 'ok');
+    openNote(target);
   }
 
   function renderRail(path) {
@@ -517,10 +1013,15 @@
   function openDraft() {
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
     const categories = (moduleState.tree ? moduleState.tree.children : []).filter(function (n) { return n.kind === 'directory'; });
+    /* The draft is not a file yet, so it is advertised in the explorer as a
+       draft instead of pretending to be a note. */
+    moduleState.draft = { title: '', words: 0 };
+    renderExplorer();
     const modal = PH.ui.openModal({
       title: 'Draft Mode',
       subtitle: 'Write first. Choose where it lives when you finish.',
       size: 'wide',
+      onClose: function () { moduleState.draft = null; renderExplorer(); },
       body:
         '<div class="draft-modal" style="width:100%;height:auto">' +
           '<div class="draft-body">' +
@@ -541,6 +1042,12 @@
           },
         });
         el.querySelector('[data-draft-cancel]').onclick = function () { modal.close(); };
+        el.querySelector('#draft-title').addEventListener('input', function (event) {
+          if (!moduleState.draft) return;
+          moduleState.draft.title = event.target.value.trim();
+          const label = document.getElementById('draft-row-label');
+          if (label) label.textContent = moduleState.draft.title || 'Untitled draft';
+        });
         el.querySelector('[data-draft-finish]').onclick = function () { routeDraft(el.querySelector('#draft-title').value.trim(), controller.getMarkdown(), categories); };
       },
     });
@@ -569,7 +1076,7 @@
             if (!category) return false;
           }
           const folder = el.querySelector('#route-folder').value.trim();
-          const parts = [VAULT, U.safeFileName(category)];
+          const parts = [vaultRoot(), U.safeFileName(category)];
           if (folder) parts.push(U.safeFileName(folder));
           const base = parts.join('/');
           const fileName = U.safeFileName(title);
@@ -606,15 +1113,84 @@
   }
 
   /* ------------------------------- categories ------------------------------ */
+  /* A new space gets a vault folder of its own; nothing is shared with the
+     space you were just in. */
+  async function createSpace() {
+    if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
+    const name = await PH.ui.promptModal({ title: 'New space', label: 'Space name', placeholder: 'Research, Work, Journal…', confirmLabel: 'Create space' });
+    if (!name) return;
+    const clean = name.trim();
+    if (!clean) return;
+    const slug = U.safeFileName(clean);
+    const existing = spacesList().find(function (space) { return space.folder === SPACES_ROOT + '/' + slug; });
+    if (existing) { await switchSpace(existing.id); return; }
+    try {
+      await PH.storage.writeFile(SPACES_ROOT + '/' + slug + '/.keep', '');
+      const space = { id: U.uid('space'), name: clean, folder: SPACES_ROOT + '/' + slug };
+      spacesList().push(space);
+      await switchSpace(space.id);
+      PH.ui.toast('Space “' + clean + '” created with its own vault', 'ok');
+    } catch (error) { PH.ui.toast('Could not create the space: ' + error.message, 'err'); }
+  }
+
+  /* Switching space swaps the entire vault: tree, index, graph and writes. */
+  async function switchSpace(id) {
+    const list = spacesList();
+    if (!list.some(function (space) { return space.id === id; })) return;
+    PH.state.activeSpaceId = id;
+    notesState().openPath = null;
+    notesState().expanded = [];
+    notesState().index = [];
+    moduleState.tree = null;
+    moduleState.loaded = false;
+    PH.store.saveNow();
+    await loadTree();
+    renderExplorer();
+    if (notesState().view === 'graph') renderGraph();
+    else emptyCanvas();
+    const vname = document.getElementById('vault-name');
+    if (vname) vname.textContent = activeSpace().name;
+  }
+
+  function openSpaces() {
+    const list = spacesList();
+    PH.ui.openModal({
+      title: 'Spaces',
+      subtitle: 'Every space is its own vault. Switching changes the notes, folders and graph.',
+      body: '<div class="space-list">' + list.map(function (space) {
+        const current = space.id === PH.state.activeSpaceId;
+        return '<button class="space-row' + (current ? ' on' : '') + '" data-pick-space="' + space.id + '">' +
+          PH.icon('folder', 'ico-sm') +
+          '<span class="grow">' + U.escapeHTML(space.name) + '</span>' +
+          (current ? '<span class="badge">Current</span>' : '') +
+        '</button>';
+      }).join('') + '</div>' +
+        '<button class="btn outline sm mt-3" data-new-space>' + PH.icon('plus', 'ico-sm') + 'New space</button>',
+      actions: [{ label: 'Close', kind: 'ghost' }],
+      onMount: function (el) {
+        el.querySelectorAll('[data-pick-space]').forEach(function (btn) {
+          btn.onclick = async function () {
+            PH.ui.closeAllModals();
+            await switchSpace(btn.dataset.pickSpace);
+          };
+        });
+        el.querySelector('[data-new-space]').onclick = function () {
+          PH.ui.closeAllModals();
+          createSpace();
+        };
+      },
+    });
+  }
+
   async function createCategory() {
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
     const name = await PH.ui.promptModal({ title: 'New category', label: 'Category name', placeholder: 'Ideas, Trading, Journal…', confirmLabel: 'Create category' });
     if (!name) return;
     try {
-      await PH.storage.writeFile(VAULT + '/' + U.safeFileName(name) + '/.keep', '');
+      await PH.storage.writeFile(vaultRoot() + '/' + U.safeFileName(name) + '/.keep', '');
       await refreshVault();
       PH.ui.toast('Category created', 'ok');
-      ensureExpanded(VAULT + '/' + U.safeFileName(name));
+      ensureExpanded(vaultRoot() + '/' + U.safeFileName(name));
       renderExplorer();
     } catch (error) { PH.ui.toast('Could not create the category: ' + error.message, 'err'); }
   }
@@ -659,11 +1235,23 @@
     }
   }
 
+  /* Expand a folder *and* everything above it, so a note moved into a collapsed
+     folder is visible instead of silently disappearing. */
+  function expandFolder(path) {
+    if (!path) return;
+    const list = expandedList();
+    const parts = String(path).split('/');
+    for (let i = 2; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      if (prefix && list.indexOf(prefix) === -1) list.push(prefix);
+    }
+  }
+
   /* --------------------------------- graph --------------------------------- */
   /* The vault root and the app's own working folders (assets, backups, hidden
      dotfolders) are scaffolding, not ideas, so the graph never draws them as
      nodes. Only real notes and folders the user made appear. */
-  const GRAPH_HIDDEN_FOLDERS = ['assets', 'backups', 'attachments', 'poly notes', '.trash'];
+  const GRAPH_HIDDEN_FOLDERS = ['assets', 'asset', 'polyhex', 'poly notes', 'polyhex folder', 'backups', 'attachments', 'media', '.trash'];
   function graphFolderVisible(node) {
     const name = String(node.name || '').toLowerCase();
     if (!name || name.charAt(0) === '.') return false;
@@ -700,18 +1288,38 @@
     const canvas = document.getElementById('notes-canvas');
     if (!canvas) return;
     if (moduleState.cleanupGraph) { moduleState.cleanupGraph(); moduleState.cleanupGraph = null; }
+    moduleState.graphError = '';
     notesState().view = 'graph';
     PH.store.saveNow();
+    /* The graph used to say “your brain is empty” while the vault was still
+       being read. Wait for the tree, then draw it. */
+    if (!moduleState.tree) {
+      canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center"><div class="empty" style="max-width:400px">' +
+        PH.icon('grid') + '<strong>Reading the vault…</strong>' +
+        '<p>The graph fills in as soon as your notes are read.</p></div></div>';
+      const retry = function () { if (notesState().view === 'graph') renderGraph(); };
+      /* A failed read leaves the tree null forever; retrying it in a loop put
+         the canvas on “Reading the vault…” permanently. Show the error instead. */
+      if (moduleState.error) {
+        canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center"><div class="empty" style="max-width:400px">' +
+          PH.icon('grid') + '<strong>The vault could not be read</strong>' +
+          '<p>' + U.escapeHTML(moduleState.error) + '</p></div></div>';
+        return;
+      }
+      if (moduleState.loading) setTimeout(retry, 350);
+      else loadTree().then(retry).catch(retry);
+      return;
+    }
     const graph = buildGraph();
     if (!graph.nodes.length) {
       canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center">' +
         '<div class="empty" style="max-width:400px">' + PH.icon('grid') +
           '<strong>Your brain is empty</strong>' +
-          '<p>Create a note and the graph grows with the vault. Folders are larger nodes, notes smaller, wikilinks dashed. Drag one note onto another to link them.</p>' +
-          '<button class="btn primary sm mt-2" data-empty-new>New note</button>' +
+          '<p>Create a space first — every space is its own vault, and its notes fill this graph as you write them.</p>' +
+          '<button class="btn primary sm mt-2" data-empty-space>Create space</button>' +
         '</div></div>';
-      const btn = canvas.querySelector('[data-empty-new]');
-      if (btn) btn.onclick = openDraft;
+      const btn = canvas.querySelector('[data-empty-space]');
+      if (btn) btn.onclick = createSpace;
       return;
     }
 
@@ -720,6 +1328,7 @@
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(480, rect.width || 900);
     const height = Math.max(380, rect.height || 620);
+    let viewBox = { x: 0, y: 0, w: width, h: height };
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
 
     const nodes = graph.nodes;
@@ -729,13 +1338,16 @@
 
     nodes.forEach(function (node, index) {
       const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2;
-      const radius = Math.min(width, height) * (0.16 + 0.24 * ((index % 5) / 5));
+      const radius = Math.min(width, height) * (0.26 + 0.32 * ((index % 5) / 5));
       node.x = cx + Math.cos(angle) * radius;
       node.y = cy + Math.sin(angle) * radius;
       node.vx = 0; node.vy = 0;
       node.fx = 0; node.fy = 0;
       node.phase = index * 1.618;
     });
+    /* With only a handful of notes, hidden note labels made the graph look
+       empty. Show them while the graph is small enough to stay readable. */
+    svg.classList.toggle('labels-on', nodes.length <= 14);
 
     /* One shared force step: repulsion, hierarchy/[[wikilink]] springs and a
        pull to the middle, exactly what the static layout used, but now callable
@@ -747,13 +1359,13 @@
           const a = nodes[i], b = nodes[j];
           let dx = b.x - a.x, dy = b.y - a.y;
           let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-          const min = a.radius + b.radius + 22;
+          const min = a.radius + b.radius + 34;
           if (dist < min) {
             const push = ((min - dist) / dist) * 0.5;
             a.x -= dx * push; a.y -= dy * push;
             b.x += dx * push; b.y += dy * push;
           }
-          const force = (2400 / (dist * dist)) * alpha;
+          const force = (9000 / (dist * dist)) * alpha;
           a.fx -= (dx / dist) * force; a.fy -= (dy / dist) * force;
           b.fx += (dx / dist) * force; b.fy += (dy / dist) * force;
         }
@@ -764,18 +1376,18 @@
         const target = edge.kind === 'wiki' ? 132 : 80;
         const dx = b.x - a.x, dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const strength = (dist - target) * 0.012 * alpha;
+        const strength = (dist - target) * 0.02 * alpha;
         const fx = (dx / dist) * strength, fy = (dy / dist) * strength;
         a.fx += fx; a.fy += fy;
         b.fx -= fx; b.fy -= fy;
       });
       nodes.forEach(function (node) {
-        node.fx += (cx - node.x) * 0.0016 * alpha;
-        node.fy += (cy - node.y) * 0.0016 * alpha;
+        node.fx += (cx - node.x) * 0.0007 * alpha;
+        node.fy += (cy - node.y) * 0.0007 * alpha;
         node.vx = (node.vx + node.fx) * 0.86;
         node.vy = (node.vy + node.fy) * 0.86;
-        node.x = U.clamp(node.x + node.vx, node.radius + 22, width - node.radius - 22);
-        node.y = U.clamp(node.y + node.vy, node.radius + 22, height - node.radius - 22);
+        node.x = U.clamp(node.x + node.vx, node.radius + 26, width - node.radius - 26);
+        node.y = U.clamp(node.y + node.vy, node.radius + 26, height - node.radius - 26);
       });
     }
 
@@ -787,6 +1399,7 @@
       return line;
     });
     const groupEls = new Map();
+    const circleEls = new Map();
     nodes.forEach(function (node) {
       const group = document.createElementNS(NS, 'g');
       group.setAttribute('class', 'graph-node ' + (node.kind === 'note' ? 'note' : node.kind));
@@ -798,6 +1411,7 @@
       circle.setAttribute('r', String(node.radius));
       circle.setAttribute('opacity', node.kind === 'note' ? '0.92' : '1');
       group.appendChild(circle);
+      circleEls.set(node.id, circle);
       const text = document.createElementNS(NS, 'text');
       text.setAttribute('text-anchor', 'middle');
       text.setAttribute('y', String(node.radius + (node.kind === 'note' ? 12 : 15)));
@@ -806,6 +1420,38 @@
       svg.appendChild(group);
       groupEls.set(node.id, group);
     });
+
+    /* Frame the settled layout. The viewBox used to stay the size of the whole
+       canvas, so a small vault was drawn as a couple of specks in the middle of
+       an empty page — indistinguishable from a broken graph. */
+    function fitViewBox() {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      nodes.forEach(function (node) {
+        minX = Math.min(minX, node.x - node.radius);
+        maxX = Math.max(maxX, node.x + node.radius);
+        minY = Math.min(minY, node.y - node.radius);
+        maxY = Math.max(maxY, node.y + node.radius);
+      });
+      if (!isFinite(minX)) { minX = 0; minY = 0; maxX = width; maxY = height; }
+      const padX = 62, padY = 52;
+      minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+      let w = Math.max(240, maxX - minX);
+      let h = Math.max(240, maxY - minY);
+      const aspect = width / Math.max(1, height);
+      if (w / h > aspect) h = w / aspect; else w = h * aspect;
+      /* Cap the zoom so a two-node graph does not blow the labels up to poster
+         size. Roughly 2.2x at most. */
+      w = Math.max(w, width / 2.2);
+      h = Math.max(h, height / 2.2);
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      viewBox = { x: midX - w / 2, y: midY - h / 2, w: w, h: h };
+      applyViewBox();
+    }
+
+    function applyViewBox() {
+      svg.setAttribute('viewBox', viewBox.x.toFixed(1) + ' ' + viewBox.y.toFixed(1) + ' ' + viewBox.w.toFixed(1) + ' ' + viewBox.h.toFixed(1));
+    }
 
     function paint() {
       links.forEach(function (edge, index) {
@@ -823,8 +1469,9 @@
       });
     }
 
-    /* Settle first so the first frame is already readable, then let it breathe. */
-    for (let settle = 0; settle < 220; settle++) step(0.9);
+    /* Settle first so the first frame is already readable, then frame it. */
+    for (let settle = 0; settle < 320; settle++) step(0.9);
+    fitViewBox();
     paint();
 
     const tip = document.createElement('div');
@@ -833,18 +1480,69 @@
     canvas.querySelector('.graph-wrap').appendChild(tip);
 
     let pointerDrag = null;
+    let dragPin = null;
     let suppressClick = false;
     let linkLine = null;
     let raf = null;
-    let alpha = 0.32;
+    let alpha = 0.6;
 
     const svgPoint = function (event) {
       const box = svg.getBoundingClientRect();
       return {
-        x: ((event.clientX - box.left) / box.width) * width,
-        y: ((event.clientY - box.top) / box.height) * height,
+        x: viewBox.x + ((event.clientX - box.left) / box.width) * viewBox.w,
+        y: viewBox.y + ((event.clientY - box.top) / box.height) * viewBox.h,
       };
     };
+
+    /* The graph is a map: wheel zooms toward the pointer, dragging the
+       background moves it, double-click refits everything. */
+    svg.addEventListener('wheel', function (event) {
+      event.preventDefault();
+      const box = svg.getBoundingClientRect();
+      const px = viewBox.x + ((event.clientX - box.left) / box.width) * viewBox.w;
+      const py = viewBox.y + ((event.clientY - box.top) / box.height) * viewBox.h;
+      const ratio = U.clamp(viewBox.w * (event.deltaY > 0 ? 1.12 : 1 / 1.12), 140, width * 2.2) / viewBox.w;
+      viewBox = {
+        x: px - (px - viewBox.x) * ratio,
+        y: py - (py - viewBox.y) * ratio,
+        w: viewBox.w * ratio,
+        h: viewBox.h * ratio,
+      };
+      applyViewBox();
+    }, { passive: false });
+
+    let panning = null;
+    svg.addEventListener('pointerdown', function (event) {
+      if (event.target.closest && event.target.closest('[data-node]')) return;
+      panning = { x: event.clientX, y: event.clientY, view: Object.assign({}, viewBox) };
+      svg.classList.add('panning');
+      /* Capture keeps the pan going when the pointer leaves the svg, but it has
+         to be handed back — a capture that outlives its gesture stole every
+         later pointer event and left the graph unable to drag or pan again. */
+      if (svg.setPointerCapture) { try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not capturable */ } }
+    });
+    svg.addEventListener('pointermove', function (event) {
+      if (!panning) return;
+      const box = svg.getBoundingClientRect();
+      viewBox.x = panning.view.x - ((event.clientX - panning.x) / box.width) * panning.view.w;
+      viewBox.y = panning.view.y - ((event.clientY - panning.y) / box.height) * panning.view.h;
+      applyViewBox();
+    });
+    const endPan = function (event) {
+      if (event && event.pointerId != null && svg.hasPointerCapture && svg.hasPointerCapture(event.pointerId)) {
+        try { svg.releasePointerCapture(event.pointerId); } catch (e) { /* already gone */ }
+      }
+      if (!panning) return;
+      panning = null;
+      svg.classList.remove('panning');
+    };
+    svg.addEventListener('pointerup', endPan);
+    svg.addEventListener('pointercancel', endPan);
+    svg.addEventListener('lostpointercapture', endPan);
+    svg.addEventListener('dblclick', function (event) {
+      if (event.target.closest && event.target.closest('[data-node]')) return;
+      fitViewBox();
+    });
 
     function showTip(node, event) {
       tip.textContent = node.label;
@@ -855,7 +1553,13 @@
     }
 
     function activateNode(node) {
-      if (node.kind === 'note') return openNote(node.path);
+      if (node.kind === 'note') {
+        /* Opening a note leaves the graph, so the Files/Graph switch has to
+           follow it — it used to stay lit on Graph. */
+        notesState().view = 'note';
+        syncViewSwitch();
+        return openNote(node.path);
+      }
       if (node.kind === 'directory') return openFolderSummary(node);
     }
 
@@ -866,7 +1570,14 @@
       group.addEventListener('pointerdown', function (event) {
         event.preventDefault();
         group.classList.add('dragging');
-        pointerDrag = { node: node, start: svgPoint(event), moved: false };
+        const startPoint = svgPoint(event);
+        pointerDrag = {
+          node: node,
+          start: startPoint,
+          moved: false,
+          offsetX: node.x - startPoint.x,
+          offsetY: node.y - startPoint.y,
+        };
         if (node.kind === 'note') {
           linkLine = document.createElementNS(NS, 'line');
           linkLine.setAttribute('stroke', 'var(--accent)');
@@ -920,6 +1631,14 @@
       const dy = point.y - pointerDrag.start.y;
       if (!pointerDrag.moved && Math.sqrt(dx * dx + dy * dy) < 5) return;
       pointerDrag.moved = true;
+      /* The node follows the pointer while the graph keeps breathing; the
+         animation loop reads dragPin so the drift does not fight the drag. */
+      const grabbed = pointerDrag.node;
+      dragPin = {
+        node: grabbed,
+        x: U.clamp(point.x + pointerDrag.offsetX, grabbed.radius + 22, width - grabbed.radius - 22),
+        y: U.clamp(point.y + pointerDrag.offsetY, grabbed.radius + 22, height - grabbed.radius - 22),
+      };
       if (pointerDrag.node.kind === 'note' && linkLine) {
         linkLine.style.display = '';
         linkLine.setAttribute('x1', pointerDrag.node.x.toFixed(2));
@@ -933,6 +1652,7 @@
       if (!pointerDrag) return;
       const drag = pointerDrag;
       pointerDrag = null;
+      dragPin = null;
       const group = groupEls.get(drag.node.id);
       if (group) group.classList.remove('dragging');
       if (linkLine) { linkLine.remove(); linkLine = null; }
@@ -959,28 +1679,75 @@
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reduceMotion) {
-      const animate = function (time) {
-        if (!document.body.contains(svg)) { raf = null; return; }
+    /* Releasing the pointer outside the window, or hiding the tab, never sends a
+       pointerup. Without this the drag stayed armed forever and its node stayed
+       pinned wherever the pointer was last seen. */
+    const cancelPointerDrag = function () {
+      if (pointerDrag) {
+        const group = groupEls.get(pointerDrag.node.id);
+        if (group) group.classList.remove('dragging');
+      }
+      pointerDrag = null;
+      dragPin = null;
+      if (linkLine) { linkLine.remove(); linkLine = null; }
+    };
+    const onVisibilityChange = function () { if (document.hidden) cancelPointerDrag(); };
+    const onPointerLeave = function (event) {
+      /* buttons === 0 means the gesture was already released, not dragged out. */
+      if (event.pointerType === 'mouse' && event.buttons === 0) cancelPointerDrag();
+    };
+    window.addEventListener('blur', cancelPointerDrag);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    svg.addEventListener('pointerleave', onPointerLeave);
+
+    /* Always animate. "Reduce motion" used to switch the loop off entirely,
+       which left a frozen picture on any device whose OS has animations turned
+       off — it now only calms the movement instead of killing it. */
+    const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const motionScale = reduceMotion ? 0.4 : 1;
+    const animate = function (time) {
+      if (!document.body.contains(svg)) { raf = null; return; }
+      /* One bad frame used to throw straight out of this callback, so the next
+         frame was never requested and every node stopped dead at once. The loop
+         now reports the fault and keeps going. */
+      try {
         if (alpha > 0.02) { step(alpha); alpha *= 0.99; }
+        if (dragPin) {
+          dragPin.node.x = dragPin.x;
+          dragPin.node.y = dragPin.y;
+        }
         const drift = time * 0.00034;
         nodes.forEach(function (node) {
-          node.x = U.clamp(node.x + Math.cos(drift + node.phase) * 0.14, node.radius + 22, width - node.radius - 22);
-          node.y = U.clamp(node.y + Math.sin(drift * 0.86 + node.phase) * 0.14, node.radius + 22, height - node.radius - 22);
+          if (dragPin && dragPin.node === node) return;
+          node.x = U.clamp(node.x + Math.cos(drift + node.phase) * 0.16 * motionScale, node.radius + 22, width - node.radius - 22);
+          node.y = U.clamp(node.y + Math.sin(drift * 0.86 + node.phase) * 0.16 * motionScale, node.radius + 22, height - node.radius - 22);
+          const circle = circleEls.get(node.id);
+          if (circle) {
+            const breath = 1 + Math.sin(time * 0.0016 + node.phase) * 0.07 * motionScale;
+            circle.setAttribute('r', (node.radius * breath).toFixed(2));
+          }
         });
         paint();
-        raf = requestAnimationFrame(animate);
-      };
+      } catch (error) {
+        if (!moduleState.graphError) {
+          moduleState.graphError = error && error.message;
+          console.error('Poly Notes graph frame failed:', error);
+        }
+      }
       raf = requestAnimationFrame(animate);
-    }
+    };
+    raf = requestAnimationFrame(animate);
 
     moduleState.cleanupGraph = function () {
       if (raf) cancelAnimationFrame(raf);
       raf = null;
+      cancelPointerDrag();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('blur', cancelPointerDrag);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      svg.removeEventListener('pointerleave', onPointerLeave);
       if (linkLine) { linkLine.remove(); linkLine = null; }
     };
   }
@@ -1000,9 +1767,15 @@
   }
 
   function toggleSidebar() {
+    const shell = document.getElementById('notes-shell');
+    /* On a phone the explorer is an off-canvas drawer, so this button only
+       opens and closes the drawer. Collapsing the rail is a desktop idea. */
+    if (window.innerWidth <= 760) {
+      if (shell) shell.classList.toggle('side-open');
+      return;
+    }
     notesState().sidebarCollapsed = !notesState().sidebarCollapsed;
     PH.store.saveNow();
-    const shell = document.getElementById('notes-shell');
     if (shell) shell.classList.toggle('collapsed', !!notesState().sidebarCollapsed);
   }
 
@@ -1036,9 +1809,13 @@
         '<button class="pop-row" data-sort="created" style="width:100%"><span>Folders first</span></button>',
       onMount: function (pop) {
         pop.querySelectorAll('[data-sort]').forEach(function (btn) {
-          btn.onclick = function () {
+          btn.onclick = async function () {
             PH.ui.closePopover();
-            PH.ui.toast('Explorer sorted by ' + btn.dataset.sort + '.', 'ok');
+            notesState().sort = btn.dataset.sort || 'name';
+            PH.store.saveNow();
+            await loadTree();
+            renderExplorer();
+            PH.ui.toast('Explorer sorted by ' + (btn.dataset.sort === 'updated' ? 'last edited' : 'name') + '.', 'ok');
           };
         });
       },
@@ -1052,7 +1829,8 @@
         '<button class="pop-row" data-menu="modules" style="width:100%"><span>Modules</span></button>' +
         '<button class="pop-row" data-menu="daily" style="width:100%"><span>Open today’s journal</span></button>' +
         '<button class="pop-row" data-menu="settings" style="width:100%"><span>Settings</span></button>' +
-        '<button class="pop-row" data-menu="category" style="width:100%"><span>New category</span></button>',
+        '<button class="pop-row" data-menu="category" style="width:100%"><span>New category</span></button>' +
+        '<button class="pop-row" data-menu="space" style="width:100%"><span>New space (vault)</span></button>',
       onMount: function (pop) {
         pop.querySelectorAll('[data-menu]').forEach(function (btn) {
           btn.onclick = function () {
@@ -1062,6 +1840,7 @@
             if (action === 'daily') PH.editor.openJournal(U.todayKey(), { onSaved: function () { PH.refresh(); } });
             if (action === 'settings') PH.settings.openSettings();
             if (action === 'category') createCategory();
+            if (action === 'space') createSpace();
           };
         });
       },
@@ -1100,15 +1879,33 @@
     const tabs = (notesState().tabs || []).filter(function (path) { return !!noteByPath(path); });
     PH.ui.openModal({
       title: 'Open tabs',
-      subtitle: tabs.length ? 'Notes you have opened this session.' : 'No tabs yet.',
+      subtitle: tabs.length ? tabs.length + (tabs.length === 1 ? ' note open this session.' : ' notes open this session.') : 'No tabs yet.',
       body: tabs.length
-        ? '<div class="journal-list">' + tabs.map(function (path) {
+        ? '<div class="tab-strip">' + tabs.map(function (path, index) {
             const entry = noteByPath(path);
-            return '<button class="journal-row" data-tab-open="' + U.escapeHTML(path) + '"><span class="jtitle">' + U.escapeHTML(entry ? entry.title : path) + '</span>' +
-              '<button class="link-btn" data-tab-close="' + U.escapeHTML(path) + '" aria-label="Close tab">' + PH.icon('close', 'ico-sm') + '</button></button>';
+            const active = notesState().openPath === path;
+            /* No icons: a numbered square and the title, the way Chrome and
+               Obsidian show a tab. The close button is a sibling, not nested
+               inside the open button. */
+            return '<div class="tab-item' + (active ? ' on' : '') + '">' +
+              '<button class="tab-open" data-tab-open="' + U.escapeHTML(path) + '">' +
+                '<span class="tab-index">' + (index + 1) + '</span>' +
+                '<span class="tab-title">' + U.escapeHTML(entry ? entry.title : path) + '</span>' +
+              '</button>' +
+              '<button class="tab-close" data-tab-close="' + U.escapeHTML(path) + '" aria-label="Close tab">' + PH.icon('close', 'ico-sm') + '</button>' +
+            '</div>';
           }).join('') + '</div>'
         : '<p class="modal-note">Open a note and it appears here.</p>',
-      actions: [{ label: 'Close', kind: 'ghost' }],
+      actions: tabs.length
+        ? [
+            { label: 'Close all', kind: 'ghost', onClick: function () {
+              notesState().tabs = [];
+              PH.store.saveNow();
+              PH.ui.toast('All tabs closed', 'ok');
+            } },
+            { label: 'Done', kind: 'primary' },
+          ]
+        : [{ label: 'Close', kind: 'ghost' }],
       onMount: function (el) {
         el.querySelectorAll('[data-tab-open]').forEach(function (btn) {
           btn.onclick = function () { PH.ui.closeAllModals(); openNote(btn.dataset.tabOpen); };
@@ -1119,7 +1916,7 @@
             notesState().tabs = notesState().tabs.filter(function (path) { return path !== btn.dataset.tabClose; });
             PH.store.saveNow();
             PH.ui.closeAllModals();
-            PH.ui.toast('Tab closed', 'ok');
+            openTabs();
           };
         });
       },
@@ -1128,20 +1925,26 @@
 
   function openModules() {
     const modules = notesState().modules;
+    /* The last flag says whether the module is actually built. Every switch
+       used to be live even when nothing was behind it, which is why so many of
+       them "did not work". */
     const groups = [
-      { title: 'Visual and spatial', items: [['graph', 'Graph view', 'The brain map'], ['canvas', 'Canvas', 'Infinite whiteboard'], ['slides', 'Slides', 'Present Markdown']] },
-      { title: 'Organization and retrieval', items: [['search', 'Global search', 'Search the vault'], ['tags', 'Tags', 'YAML tags'], ['bookmarks', 'Bookmarks', 'Keep favourites'], ['outline', 'Outline', 'Headings on the rail']] },
-      { title: 'Automation', items: [['templates', 'Templates', 'Starter notes'], ['dailyNotes', 'Daily Notes', 'The journal, same file'], ['uniqueNotes', 'Unique Note Creator', 'Zettelkasten timestamps']] },
-      { title: 'Navigation and workflow', items: [['quickSwitcher', 'Quick Switcher', 'Jump between notes'], ['pagePreview', 'Page preview', 'Peek on hover'], ['workspaces', 'Workspaces', 'Saved layouts'], ['slash', 'Slash commands', 'Commands from the line']] },
-      { title: 'Utility', items: [['wordCount', 'Word count', 'Shown under the title'], ['backlinks', 'Backlinks', 'Who links here'], ['recovery', 'File recovery', 'Snapshots in Backups/'], ['audio', 'Audio recorder', 'Voice notes']] },
+      { title: 'Visual and spatial', items: [['graph', 'Graph view', 'The brain map', true], ['canvas', 'Canvas', 'Infinite whiteboard', false], ['slides', 'Slides', 'Present Markdown', false]] },
+      { title: 'Organization and retrieval', items: [['search', 'Global search', 'Search the vault', true], ['tags', 'Tags', 'YAML tags', false], ['bookmarks', 'Bookmarks', 'Keep favourites', false], ['outline', 'Outline', 'Headings on the rail', true]] },
+      { title: 'Automation', items: [['templates', 'Templates', 'Starter notes', false], ['dailyNotes', 'Daily Notes', 'The journal, same file', true], ['uniqueNotes', 'Unique Note Creator', 'Zettelkasten timestamps', false]] },
+      { title: 'Navigation and workflow', items: [['quickSwitcher', 'Quick Switcher', 'Jump between notes', false], ['pagePreview', 'Page preview', 'Peek on hover', false], ['workspaces', 'Workspaces', 'Saved layouts', false], ['slash', 'Slash commands', 'Commands from the line', false]] },
+      { title: 'Utility', items: [['wordCount', 'Word count', 'Shown under the title', true], ['backlinks', 'Backlinks', 'Who links here', true], ['recovery', 'File recovery', 'Snapshots in Backups/', false], ['audio', 'Audio recorder', 'Voice notes', false]] },
     ];
     PH.ui.openModal({
       title: 'Core modules',
-      subtitle: 'Switch built-in parts on or off. Preferences are saved with your workspace.',
+      subtitle: 'Switch built-in parts on or off. Anything marked Soon is not built yet, so it stays off.',
       body: groups.map(function (group) {
         return '<div class="modules-group">' + group.title + '</div>' + group.items.map(function (item) {
-          return '<div class="module-row"><div class="mname">' + item[1] + '<small>' + item[2] + '</small></div>' +
-            '<label class="switch"><input type="checkbox" data-module="' + item[0] + '"' + (modules[item[0]] !== false ? ' checked' : '') + '><span class="track"></span></label></div>';
+          const available = item[3] !== false;
+          const on = available && modules[item[0]] !== false;
+          return '<div class="module-row' + (available ? '' : ' module-soon') + '">' +
+            '<div class="mname">' + item[1] + (available ? '' : ' <span class="badge">Soon</span>') + '<small>' + item[2] + '</small></div>' +
+            '<label class="switch"><input type="checkbox" data-module="' + item[0] + '"' + (on ? ' checked' : '') + (available ? '' : ' disabled') + '><span class="track"></span></label></div>';
         }).join('');
       }).join('') +
       (modules.dailyNotes !== false ? '<button class="btn outline sm mt-3" data-open-daily>' + PH.icon('calendar', 'ico-sm') + 'Open today’s journal</button>' : ''),
@@ -1151,6 +1954,12 @@
           input.onchange = function () {
             notesState().modules[input.dataset.module] = input.checked;
             PH.store.saveNow();
+            /* Turning the graph or search off has to change the page now, not
+               after a reload. */
+            if (input.dataset.module === 'graph' || input.dataset.module === 'search') {
+              PH.ui.closeAllModals();
+              PH.refresh();
+            }
           };
         });
         const daily = el.querySelector('[data-open-daily]');
@@ -1176,8 +1985,8 @@
       return;
     }
 
-    el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';
-    PH.hydrateIcons(el);
+    if (notesState().view === 'graph' && notesState().modules.graph === false) notesState().view = 'note';
+    el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';    PH.hydrateIcons(el);
     bindShell(el);
     renderExplorer();
 

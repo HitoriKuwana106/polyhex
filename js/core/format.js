@@ -156,10 +156,23 @@
     return s + 's';
   }
 
+  /* Hours count in tenths that carry at 0.6, the way a clock rolls over:
+     0.5 hrs, then 1 hr once it reaches 0.6; 1.6 hrs reads as 2 hrs. */
+  function hoursValue(seconds) {
+    const h = Math.max(0, (seconds || 0) / 3600);
+    if (!h) return 0;
+    const whole = Math.floor(h + 1e-9);
+    const frac = h - whole;
+    if (frac < 1e-9) return whole;
+    if (frac >= 0.6 - 1e-9) return whole + 1;
+    const tenths = Math.floor(frac * 10 + 1e-9) / 10;
+    return whole + (tenths < 0.1 ? 0.1 : tenths);
+  }
+
   function hours(seconds) {
-    const h = (seconds || 0) / 3600;
-    const value = h >= 10 ? Math.round(h) : Math.round(h * 10) / 10;
-    return value + (value === 1 ? ' hr' : ' hrs');
+    const value = hoursValue(seconds);
+    if (!value) return '0 hrs';
+    return (value === 1 ? '1 hr' : value + ' hrs');
   }
 
   function timerLabel(seconds) {

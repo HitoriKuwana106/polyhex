@@ -185,20 +185,27 @@
     const band = PH.scoring.bandFor(score);
     const month = PH.scoring.monthScore(view.year, view.month);
     const year = PH.scoring.yearScore(view.year);
+    /* Today, month and year are three separate cards, not three rings crowded
+       into one row. */
+    const tile = function (label, value, color, note, size, thickness) {
+      return '<div class="consistency-card">' +
+        '<span class="cc-label">' + label + '</span>' +
+        PH.charts.ring({ value: value, size: size, thickness: thickness, color: color, caption: '', label: label }) +
+        '<span class="cc-sub">' + U.escapeHTML(note) + '</span>' +
+      '</div>';
+    };
     return '<section class="card">' +
       '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Current Consistency</span></div>' +
-      '<div class="consistency-panel mt-3">' +
-        '<div class="ring-wrap">' + PH.charts.ring({ value: score, size: 148, thickness: 11, color: band.color, caption: PH.scoring.messageFor('daily', score), label: 'Today' }) + '</div>' +
-        '<div class="flex" style="gap:14px">' +
-          PH.charts.ring({ value: month.score, size: 76, thickness: 7, color: PH.scoring.bandColor(month.score), caption: U.MONTHS_SHORT[view.month], label: 'Month' }) +
-          PH.charts.ring({ value: year.score, size: 76, thickness: 7, color: PH.scoring.bandColor(year.score), caption: String(view.year), label: 'Year' }) +
-        '</div>' +
-        '<div class="consistency-legend">' +
-          PH.scoring.BANDS.map(function (b) {
-            return '<span class="leg"><span class="swatch" style="background:' + b.color + '"></span>' +
-              '<span class="name">' + b.name + '</span><span>' + b.min + '% – ' + b.max + '%</span></span>';
-          }).join('') +
-        '</div>' +
+      '<div class="consistency-grid mt-3">' +
+        tile('Today', score, band.color, PH.scoring.messageFor('daily', score), 96, 9) +
+        tile('This month', month.score, PH.scoring.bandColor(month.score), U.MONTHS_SHORT[view.month] + ' ' + view.year, 76, 7) +
+        tile('This year', year.score, PH.scoring.bandColor(year.score), String(view.year), 76, 7) +
+      '</div>' +
+      '<div class="consistency-legend">' +
+        PH.scoring.BANDS.map(function (b) {
+          return '<span class="leg"><span class="swatch" style="background:' + b.color + '"></span>' +
+            '<span class="name">' + b.name + '</span><span>' + b.min + '% – ' + b.max + '%</span></span>';
+        }).join('') +
       '</div>' +
     '</section>';
   }
@@ -292,8 +299,9 @@
       '</div>' +
       gridHtml() +
       '<div class="cal-lower">' + journalsBlock() + consistencyBlock() + '</div>' +
-      monthlyBlock() +
-      yearlyBlock();
+      /* Monthly and Yearly are their own cards, so they need the same rhythm
+         rather than sitting border-to-border under the consistency card. */
+      '<div class="cal-analysis">' + monthlyBlock() + yearlyBlock() + '</div>';
 
     PH.hydrateIcons(el);
 

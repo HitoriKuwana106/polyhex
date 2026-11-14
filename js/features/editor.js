@@ -302,6 +302,31 @@
     });
 
     body.addEventListener('input', function () { if (opts.onChange) opts.onChange(); });
+
+    /* Enter inside a quote used to keep extending the <blockquote> forever, so
+       the rest of the note was swallowed by the quote. An empty quote line now
+       closes it and starts a normal paragraph underneath. */
+    body.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      const anchor = sel.anchorNode;
+      const element = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+      const quote = element && element.closest ? element.closest('blockquote') : null;
+      if (!quote) return;
+      const lineText = String((element && element.textContent) || '').replace(/\u200b/g, '').trim();
+      if (lineText) return;
+      event.preventDefault();
+      const paragraph = document.createElement('p');
+      paragraph.appendChild(document.createElement('br'));
+      quote.parentNode.insertBefore(paragraph, quote.nextSibling);
+      const range = document.createRange();
+      range.setStart(paragraph, 0);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      if (opts.onChange) opts.onChange();
+    });
     toolbar.addEventListener('mousedown', function (e) { if (e.target.closest('button')) e.preventDefault(); });
 
     return {
@@ -313,7 +338,7 @@
       setHtml: function (html) { body.innerHTML = html || ''; },
       focus: function () { body.focus(); },
       exec: exec,
-      insertHtml: function (html) {
+      insertHtml: function (html, insertOptions) {
         body.focus();
         const sel = window.getSelection();
         if (sel && sel.rangeCount) {
@@ -322,6 +347,21 @@
           const fragment = range.createContextualFragment(html);
           range.insertNode(fragment);
           range.collapse(false);
+          /* Callers that need the caret somewhere specific (between a pair of
+             brackets, say) get the marker span back instead of guessing an
+             offset — the caret after collapse(false) lands in whichever text
+             node the browser chooses, not reliably at the end of the insert. */
+          if (insertOptions && insertOptions.caretMarker) {
+            const marker = body.querySelector(insertOptions.caretMarker);
+            if (marker) {
+              const inside = document.createRange();
+              inside.setStartBefore(marker);
+              inside.collapse(true);
+              marker.remove();
+              sel.removeAllRanges();
+              sel.addRange(inside);
+            }
+          }
         } else {
           body.insertAdjacentHTML('beforeend', html);
         }

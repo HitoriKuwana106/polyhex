@@ -54,6 +54,9 @@
   const DOW_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const MIN_DURATION_DAYS = 7;
   const MAX_DURATION_DAYS = 120;
+  /* A long-term challenge may run up to six years; short-term keeps its cap. */
+  const LONG_MAX_DURATION_DAYS = 2190;
+  function maxDurationFor(term) { return term === 'long' ? LONG_MAX_DURATION_DAYS : MAX_DURATION_DAYS; }
 
   function durationDays(challenge) {
     const stored = Number(challenge.durationDays);
@@ -286,9 +289,12 @@
           '</div></div>' +
           '<div class="form-grid">' +
             '<div class="field"><label for="ch-duration">Duration</label><div class="select-wrap"><select class="select" id="ch-duration">' +
-              [1, 2, 3, 4].map(function (w) { const days = w * 7; return '<option value="' + days + '"' + (!customDuration && selectedDays === days ? ' selected' : '') + '>' + w + (w === 1 ? ' week' : ' weeks') + '</option>'; }).join('') +
+              (c.term === 'long'
+                ? [[7, '1 week'], [28, '4 weeks'], [183, '6 months'], [365, '1 year'], [1095, '3 years'], [2190, '6 years']]
+                : [[7, '1 week'], [14, '2 weeks'], [21, '3 weeks'], [28, '4 weeks']]
+              ).map(function (pair) { const days = pair[0]; return '<option value="' + days + '"' + (!customDuration && selectedDays === days ? ' selected' : '') + '>' + pair[1] + '</option>'; }).join('') +
               '<option value="custom"' + (customDuration ? ' selected' : '') + '>Custom days</option>' +
-            '</select></div><input class="input mt-2" type="number" id="ch-custom-days" min="7" max="120" step="1" value="' + (customDuration ? selectedDays : 30) + '"' + (customDuration ? '' : ' hidden') + ' aria-label="Custom duration in days"><span class="hint">Choose 7 to 120 days. Weeks are counted in groups of seven.</span></div>' +
+            '</select></div><input class="input mt-2" type="number" id="ch-custom-days" min="7" max="' + maxDurationFor(c.term) + '" step="1" value="' + (customDuration ? selectedDays : 30) + '"' + (customDuration ? '' : ' hidden') + ' aria-label="Custom duration in days"><span class="hint">Choose 7 to ' + maxDurationFor(c.term) + ' days' + (c.term === 'long' ? ' — up to six years' : '') + '. Weeks are counted in groups of seven.</span></div>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -354,10 +360,16 @@
             '<button type="button" class="type-card sm ' + (draft.term === 'long' ? 'on' : '') + '" data-pick-term="long"' + (longBlocked ? ' disabled' : '') + '><strong>Long-term</strong><span>Runs alongside. Scored when you act. Up to two.</span></button>' +
           '</div><span class="hint">Short-term ' + activeForSlots().filter(function (c) { return c.term === 'short'; }).length + '/1 · Long-term ' + activeForSlots().filter(function (c) { return c.term === 'long'; }).length + '/2</span></div>' +
           '<div class="field"><label>Duration</label><div class="hours-row">' +
-            [1, 2, 3, 4].map(function (w) { const days = w * 7; return '<button type="button" class="chip-btn ' + (!draft.customDuration && draft.durationDays === days ? 'on' : '') + '" data-pick-duration="' + days + '">' + w + (w === 1 ? ' week' : ' weeks') + '</button>'; }).join('') +
+            (draft.term === 'long'
+              ? [[7, '1 week'], [28, '4 weeks'], [183, '6 months'], [365, '1 year'], [1095, '3 years'], [2190, '6 years']]
+              : [[7, '1 week'], [14, '2 weeks'], [21, '3 weeks'], [28, '4 weeks']]
+            ).map(function (pair) {
+              const days = pair[0];
+              return '<button type="button" class="chip-btn ' + (!draft.customDuration && draft.durationDays === days ? 'on' : '') + '" data-pick-duration="' + days + '">' + pair[1] + '</button>';
+            }).join('') +
             '<button type="button" class="chip-btn ' + (draft.customDuration ? 'on' : '') + '" data-pick-custom-duration>Custom days</button>' +
           '</div>' +
-          (draft.customDuration ? '<div class="field mt-2"><label for="wz-duration-days">Challenge days</label><input class="input" type="number" id="wz-duration-days" min="7" max="120" step="1" value="' + draft.durationDays + '"><span class="hint">Choose 7 to 120 days.</span></div>' : '') +
+          (draft.customDuration ? '<div class="field mt-2"><label for="wz-duration-days">Challenge days</label><input class="input" type="number" id="wz-duration-days" min="7" max="' + maxDurationFor(draft.term) + '" step="1" value="' + draft.durationDays + '"><span class="hint">Choose 7 to ' + maxDurationFor(draft.term) + ' days' + (draft.term === 'long' ? ' — up to six years.' : '.') + '</span></div>' : '') +
           '</div>' +
           '<div class="form-grid"><div class="field"><label for="wz-start">Starts</label><input class="input" type="datetime-local" id="wz-start" value="' + toLocalInput(draft.start) + '"></div>' +
           '<div class="field"><label>Ends</label><div class="chip end-chip">' + U.fmtDate(U.dateKey(endValue()), 'long') + '</div><span class="hint">' + draft.durationDays + ' days across ' + weeksForDuration(draft.durationDays) + ' week' + (weeksForDuration(draft.durationDays) === 1 ? '' : 's') + '.</span></div></div>' +
@@ -404,7 +416,7 @@
       const durationInput = body.querySelector('#wz-duration-days');
       if (durationInput) durationInput.onchange = function () {
         draft.durationDays = Number(durationInput.value);
-        if (Number.isInteger(draft.durationDays) && draft.durationDays >= MIN_DURATION_DAYS && draft.durationDays <= MAX_DURATION_DAYS) paint(el);
+        if (Number.isInteger(draft.durationDays) && draft.durationDays >= MIN_DURATION_DAYS && draft.durationDays <= maxDurationFor(draft.term)) paint(el);
       };
       const startInput = body.querySelector('#wz-start');
       if (startInput) startInput.onchange = function () {
@@ -418,7 +430,7 @@
         if (step === 2 && !draft.type) { PH.ui.toast('Pick one of the four types.', 'err'); return; }
         if (step === 3) {
           if (!draft.term) { PH.ui.toast('Pick short-term or long-term.', 'err'); return; }
-          if (!Number.isInteger(draft.durationDays) || draft.durationDays < MIN_DURATION_DAYS || draft.durationDays > MAX_DURATION_DAYS) { PH.ui.toast('Duration must be between 7 and 120 days.', 'err'); return; }
+          if (!Number.isInteger(draft.durationDays) || draft.durationDays < MIN_DURATION_DAYS || draft.durationDays > maxDurationFor(draft.term)) { PH.ui.toast('Duration must be between 7 and ' + maxDurationFor(draft.term) + ' days.', 'err'); return; }
           if (limitFor(draft.term).blocked) { PH.ui.toast(limitFor(draft.term).reason, 'err'); return; }
         }
         step += 1;
@@ -492,7 +504,7 @@
           const value = new Date(start.value);
           const days = selectedDuration();
           customDays.hidden = duration.value !== 'custom';
-          if (isNaN(value) || !Number.isInteger(days) || days < MIN_DURATION_DAYS || days > MAX_DURATION_DAYS) return;
+          if (isNaN(value) || !Number.isInteger(days) || days < MIN_DURATION_DAYS || days > maxDurationFor(c.term)) return;
           end.value = toLocalInput(endForDuration(value, days));
         };
         start.addEventListener('change', recompute);
@@ -598,7 +610,7 @@
       const start = new Date(startValue);
       const end = new Date(endValue);
       if (isNaN(start) || isNaN(end)) { PH.ui.toast('Those dates are not valid.', 'err'); return false; }
-      if (!Number.isInteger(requestedDays) || requestedDays < MIN_DURATION_DAYS || requestedDays > MAX_DURATION_DAYS) { PH.ui.toast('Duration must be between 7 and 120 days.', 'err'); return false; }
+      if (!Number.isInteger(requestedDays) || requestedDays < MIN_DURATION_DAYS || requestedDays > maxDurationFor(term)) { PH.ui.toast('Duration must be between 7 and ' + maxDurationFor(term) + ' days.', 'err'); return false; }
       if (end <= start) { PH.ui.toast('The end must come after the start.', 'err'); return false; }
       const actualDays = U.daysBetween(U.dateKey(start), U.dateKey(end)) + 1;
       const untouchedLegacyDates = editing && !challenge.durationDays && Number(challenge.weeks) === weeks &&

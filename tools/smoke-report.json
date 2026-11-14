@@ -1,0 +1,62 @@
+[
+  {
+    "name": "mobile",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "status": 200,
+    "bootMs": 47833,
+    "screenshot": "C:\\Users\\knigh\\Desktop\\polyhhex\\artifacts\\playwright-smoke-mobile.png",
+    "errors": [
+      "console: Failed to load resource: net::ERR_FAILED"
+    ],
+    "failures": [
+      "net::ERR_FAILED: https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&f"
+    ],
+    "external": [
+      "https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
+    ],
+    "title": "PolyHex — Build better habits",
+    "welcomeVisible": true,
+    "appVisible": false,
+    "bodyChars": 528,
+    "nodes": 168,
+    "webgl": true
+  },
+  {
+    "name": "desktop",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "status": 200,
+    "bootMs": 1088,
+    "screenshot": "C:\\Users\\knigh\\Desktop\\polyhhex\\artifacts\\playwright-smoke-desktop.png",
+    "errors": [
+      "console: Failed to load resource: net::ERR_FAILED",
+      "console: Failed to load resource: net::ERR_FAILED"
+    ],
+    "failures": [
+      "net::ERR_FAILED: https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&f",
+      "net::ERR_FAILED: https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&f"
+    ],
+    "external": [
+      "https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap",
+      "https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
+    ],
+    "title": "PolyHex — Build better habits",
+    "welcomeVisible": true,
+    "appVisible": false,
+    "bodyChars": 528,
+    "nodes": 168,
+    "webgl": true
+  },
+  {
+    "name": "workspace",
+    "screenshot": "C:\\Users\\knigh\\Desktop\\polyhhex\\artifacts\\playwright-smoke-workspace.png",
+    "hash": "",
+    "navItems": 8,
+    "textChars": 1048
+  }
+]

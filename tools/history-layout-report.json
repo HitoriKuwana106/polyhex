@@ -1,0 +1,167 @@
+{
+  "checks": [
+    {
+      "name": "[1280] same card height",
+      "actual": 188,
+      "wanted": 188,
+      "ok": true
+    },
+    {
+      "name": "[1280] same cover fraction",
+      "actual": 0.699,
+      "wanted": 0.699,
+      "ok": true
+    },
+    {
+      "name": "[1280] cover sits where the live card's does",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[1280] cover bleeds top",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[1280] same info padding",
+      "actual": "16px",
+      "wanted": "16px",
+      "ok": true
+    },
+    {
+      "name": "[1280] same info gap",
+      "actual": "8px",
+      "wanted": "8px",
+      "ok": true
+    },
+    {
+      "name": "[1280] same corner radius",
+      "actual": "12px",
+      "wanted": "12px",
+      "ok": true
+    },
+    {
+      "name": "[1280] action label visible matches",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "[1280] same copy row count",
+      "actual": 6,
+      "wanted": 6,
+      "ok": true
+    },
+    {
+      "name": "[1100] same card height",
+      "actual": 188,
+      "wanted": 188,
+      "ok": true
+    },
+    {
+      "name": "[1100] same cover fraction",
+      "actual": 0.699,
+      "wanted": 0.699,
+      "ok": true
+    },
+    {
+      "name": "[1100] cover sits where the live card's does",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[1100] cover bleeds top",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[1100] same info padding",
+      "actual": "16px",
+      "wanted": "16px",
+      "ok": true
+    },
+    {
+      "name": "[1100] same info gap",
+      "actual": "8px",
+      "wanted": "8px",
+      "ok": true
+    },
+    {
+      "name": "[1100] same corner radius",
+      "actual": "12px",
+      "wanted": "12px",
+      "ok": true
+    },
+    {
+      "name": "[1100] action label visible matches",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "[1100] same copy row count",
+      "actual": 6,
+      "wanted": 6,
+      "ok": true
+    },
+    {
+      "name": "[390] same card height",
+      "actual": 210,
+      "wanted": 210,
+      "ok": true
+    },
+    {
+      "name": "[390] same cover fraction",
+      "actual": 0.696,
+      "wanted": 0.696,
+      "ok": true
+    },
+    {
+      "name": "[390] cover sits where the live card's does",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[390] cover bleeds top",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "[390] same info padding",
+      "actual": "10px 8px",
+      "wanted": "10px 8px",
+      "ok": true
+    },
+    {
+      "name": "[390] same info gap",
+      "actual": "4px",
+      "wanted": "4px",
+      "ok": true
+    },
+    {
+      "name": "[390] same corner radius",
+      "actual": "12px",
+      "wanted": "12px",
+      "ok": true
+    },
+    {
+      "name": "[390] action label visible matches",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "[390] same copy row count",
+      "actual": 6,
+      "wanted": 6,
+      "ok": true
+    }
+  ],
+  "errors": []
+}

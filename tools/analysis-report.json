@@ -1,0 +1,161 @@
+{
+  "checks": [
+    {
+      "name": "hours(1800s)",
+      "actual": "0.5 hrs",
+      "wanted": "0.5 hrs",
+      "ok": true
+    },
+    {
+      "name": "hours(2160s)",
+      "actual": "0.6 hrs",
+      "wanted": "0.6 hrs",
+      "ok": true
+    },
+    {
+      "name": "hours(3600s)",
+      "actual": "1 hr",
+      "wanted": "1 hr",
+      "ok": true
+    },
+    {
+      "name": "hours(4320s)",
+      "actual": "1.2 hrs",
+      "wanted": "1.2 hrs",
+      "ok": true
+    },
+    {
+      "name": "hours(21600s)",
+      "actual": "6 hrs",
+      "wanted": "6 hrs",
+      "ok": true
+    },
+    {
+      "name": "shows challenge habit row",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "shows its hours",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "shows routine habit row",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "routine row labelled",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "has per-habit Edit",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "has per-habit Delete",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "has Add habit button",
+      "actual": 2,
+      "wanted": 2,
+      "ok": true
+    },
+    {
+      "name": "added habit visible",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "added habit starts at 0 spent",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "added into challenge week",
+      "actual": 1,
+      "wanted": 1,
+      "ok": true
+    },
+    {
+      "name": "added with 0.6 hours",
+      "actual": 0.6,
+      "wanted": 0.6,
+      "ok": true
+    },
+    {
+      "name": "renamed habit visible",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "renamed habit keeps new hours",
+      "actual": 0.7,
+      "wanted": 0.7,
+      "ok": true
+    },
+    {
+      "name": "old name gone",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "deleted habit gone",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "routine habit survived",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "deleted from challenge too",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "habits card shows 0.5 hrs",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "habits card does not round up",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "mobile add button visible",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "mobile no horizontal overflow",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    }
+  ],
+  "errors": []
+}

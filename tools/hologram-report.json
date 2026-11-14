@@ -1,0 +1,13 @@
+{
+  "male": {
+    "gender": "male",
+    "ready": true,
+    "ms": 21731,
+    "out": "C:\\Users\\knigh\\Desktop\\polyhhex\\artifacts\\hologram-male.png",
+    "problems": [
+      "error: Failed to load resource: net::ERR_FAILED",
+      "error: Failed to load resource: net::ERR_FAILED"
+    ]
+  },
+  "female": null
+}

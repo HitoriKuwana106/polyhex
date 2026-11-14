@@ -182,7 +182,10 @@
         const stats = challengeStats(challenge, date);
         const include = challenge.term === 'short' || stats.acted;
         if (!include) return;
-        total += stats.scheduled ? stats.done / stats.scheduled : 0;
+        /* An exempted item is worth half a completed one. It goes into the
+           fraction itself so every consumer — consistency, habits, focus,
+           analysis and the graph — sees the same 0.5 credit. */
+        total += stats.scheduled ? (stats.done + (stats.exemptCount || 0) * 0.5) / stats.scheduled : 0;
         exempt += stats.exemptCount || 0;
         counted += 1;
       });
@@ -197,7 +200,8 @@
     const exemptIds = (state().routineExempted || {})[date] || [];
     const done = routines.filter(function (r) { return doneIds.indexOf(r.id) !== -1; }).length;
     const exempt = routines.filter(function (r) { return exemptIds.indexOf(r.id) !== -1; }).length;
-    return { fraction: done / routines.length, source: 'routine', count: routines.length, exempt: exempt };
+    const credit = done + exempt * 0.5;
+    return { fraction: Math.min(1, credit / routines.length), source: 'routine', count: routines.length, exempt: exempt };
   }
 
   function tasksScheduledOn(date) {
@@ -292,9 +296,9 @@
     const tasks = tasksFractionForDate(dateValue);
     const journaled = !!((state().journals || []).find(function (j) { return j.date === dateValue; })) || notesChangedOn(dateValue);
     const secured = tasks.fraction > 0 || !!((state().activity[dateValue] || {}).restored);
-    // Each exempted item adds half a percentage point; it is never counted as done.
-    const exemptBonus = (tasks.exempt || 0) * 0.5;
-    const consistency = Math.round(Math.min(100, 70 * tasks.fraction + exemptBonus + (journaled ? 20 : 0) + (secured ? 10 : 0)) * 10) / 10;
+    /* Half credit already lives in tasks.fraction; adding a flat bonus here
+       would count an exemption twice. */
+    const consistency = Math.round(Math.min(100, 70 * tasks.fraction + (journaled ? 20 : 0) + (secured ? 10 : 0)) * 10) / 10;
     return {
       date: dateValue,
       fraction: tasks.fraction,
@@ -435,7 +439,10 @@
     const timer = Math.min(1, (day.timerSeconds || 0) / 3600);
     const interactions = Math.min(1, (day.interactions || 0) / 15);
     const journal = Math.min(1, (day.journalSeconds || 0) / 900);
-    return Math.round(Math.min(100, 30 * site + 30 * timer + 30 * interactions + 10 * journal));
+    // An excused item is never a zero: it carries half a point here as well, so
+    // exempting a day lifts focus the same way it lifts consistency.
+    const exempt = tasksFractionForDate(key).exempt || 0;
+    return Math.round(Math.min(100, 30 * site + 30 * timer + 30 * interactions + 10 * journal + exempt * 0.5));
   }
 
   function focusLabel(score) {

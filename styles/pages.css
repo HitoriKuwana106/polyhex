@@ -156,6 +156,8 @@
 .shortcut-cat.editing .shortcut { border-color: var(--line); background: var(--bg-2); }
 
 /* ============================ challenges =========================== */
+/* The welcome banner keeps its own layout: art fills the left, copy sits on the
+   right, and it stacks on phones. A fixed height here clipped the copy. */
 .challenge-banner {
   position: relative; overflow: hidden;
   display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
@@ -199,7 +201,9 @@
 .challenge-card:hover { border-color: var(--line-2); }
 .challenge-card.short { border-color: var(--accent-line); }
 .challenge-cover { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; overflow: hidden; background: var(--raised); cursor: pointer; }
-.challenge-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* The image is painted inside a fixed box, never used to size the card: a tall
+   photo used to stretch the whole row. */
+.challenge-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .challenge-cover::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 38%; pointer-events: none; background: linear-gradient(90deg, transparent, var(--card) 100%); }
 .challenge-cover .cover-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-2); background: repeating-linear-gradient(135deg, var(--card-2) 0 10px, var(--raised) 10px 20px); }
 .image-crop-action { margin-top: 6px; }
@@ -245,7 +249,9 @@
 .detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .detail-desc { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin-top: 12px; white-space: pre-wrap; }
 .rules-list { display: grid; gap: 6px; margin-top: 6px; }
-.rule-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.rules-list { min-width: 0; }
+.rule-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.rule-row .rtext { overflow-wrap: anywhere; }
 .rule-row:last-child { border-bottom: 0; }
 .rule-row .rtext { flex: 1; font-size: 12.5px; min-width: 0; }
 .rule-row .rtext span { display: block; font-size: 10px; color: var(--muted-2); margin-top: 2px; }
@@ -383,6 +389,7 @@
 /* challenge form */
 .cover-drop {
   display: grid; place-items: center; gap: 6px; min-height: 96px; padding: 12px;
+  aspect-ratio: 16 / 9;
   border: 1px dashed var(--line-2); border-radius: 9px; background: var(--bg-2);
   color: var(--muted); font-size: 11px; cursor: pointer; text-align: center; overflow: hidden; position: relative;
 }
@@ -397,18 +404,13 @@
 .limit-note .ico { color: var(--warning); flex: none; }
 
 /* history */
-.history-list { display: grid; gap: 10px; }
-.history-card {
-  position: relative; display: grid; grid-template-columns: 300px minmax(0, 1fr) auto;
-  align-items: center; min-height: 116px; overflow: hidden;
-  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card);
-}
-.history-cover { position: absolute; inset: 0 auto 0 0; width: 300px; overflow: hidden; background: var(--raised); }
-.history-cover img { width: 100%; height: 100%; object-fit: cover; }
-.history-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 50%, var(--card) 99%); }
-.history-main { grid-column: 2; position: relative; z-index: 1; display: grid; gap: 5px; padding-right: 16px; }
-.history-main h3 { font: 400 22px var(--font-display); }
-.history-actions { grid-column: 3; position: relative; z-index: 1; padding-right: 16px; }
+/* History shows the same card as the live Challenges page: same 70/30 split,
+   same cover bleeding into the left edge, same info rhythm and action row.
+   Only the eyebrow and the copy change, so nothing here overrides the grid. */
+.history-list { display: grid; gap: 12px; }
+.history-card { height: auto; min-height: 188px; }
+.history-card .challenge-term { color: var(--muted-2); }
+.history-card .challenge-term.accent { color: var(--accent); }
 
 /* ============================= calendar ============================ */
 .cal-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 14px; }
@@ -442,6 +444,12 @@
 .cal-cell .cal-spacer { flex: 1; }
 
 .cal-lower { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; margin-top: 22px; align-items: start; }
+/* Current, Monthly and Yearly Analysis stack as separate cards with one gap,
+   never border-to-border. */
+.cal-analysis { display: grid; gap: 18px; margin-top: 18px; }
+@media (max-width: 760px) {
+  .cal-analysis { gap: 14px; margin-top: 14px; }
+}
 .journal-list { display: grid; gap: 1px; }
 .journal-row { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 12px; width: 100%; text-align: left; }
 .journal-row:last-child { border-bottom: 0; }
@@ -450,7 +458,30 @@
 .journal-row .jdate { font: 400 10px var(--font-mono); color: var(--muted-2); flex: none; }
 .journal-row:hover .jtitle { color: var(--text); }
 .consistency-panel { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
-.consistency-legend { display: grid; gap: 6px; font-size: 11px; }
+/* Today / month / year each get their own card with the same gap. */
+.consistency-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.consistency-card {
+  display: grid; justify-items: center; gap: 8px; text-align: center;
+  padding: 14px 10px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card-2); min-width: 0;
+}
+.consistency-card .cc-label {
+  font: 500 9px var(--font-mono); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted-2);
+}
+.consistency-card .cc-sub { font-size: 10.5px; color: var(--muted); line-height: 1.4; min-height: 2.6em; }
+@media (max-width: 560px) {
+  .consistency-grid { grid-template-columns: minmax(0, 1fr); }
+  .consistency-card { grid-template-columns: auto minmax(0, 1fr); justify-items: start; text-align: left; align-items: center; }
+  .consistency-card .cc-label { grid-column: 2; }
+  .consistency-card .ring-wrap { grid-row: 1 / span 2; }
+  .consistency-card .cc-sub { grid-column: 2; min-height: 0; }
+}
+.consistency-legend {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 18px; font-size: 11px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 .consistency-legend .leg { display: flex; align-items: center; gap: 7px; }
 .consistency-legend .leg .swatch { width: 7px; height: 7px; border-radius: 50%; }
 .consistency-legend .leg span:last-child { color: var(--muted-2); font-family: var(--font-mono); font-size: 10px; margin-left: auto; }
@@ -501,10 +532,63 @@
 .notes-vault .vcount { font: 9px var(--font-mono); color: var(--muted-2); }
 .notes-vault button { color: var(--muted-2); padding: 3px; border-radius: 4px; }
 .notes-vault button:hover { color: var(--text); background: var(--accent-soft); }
+/* The footer names the current space and opens the list of vaults. */
+.notes-vault .notes-space-btn {
+  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0;
+  padding: 6px 7px; border-radius: 7px; text-align: left;
+  color: var(--muted); font-size: 11.5px;
+}
+.notes-vault .notes-space-btn:hover { background: var(--accent-soft); color: var(--text); }
+.notes-vault .notes-space-btn .vname { font-weight: 500; }
+.space-list { display: grid; gap: 4px; }
+/* A draft is not a file: it sits at the top of the explorer, marked as a draft. */
+.tree-row.draft { font-style: italic; color: var(--muted); background: var(--accent-soft); }
+.tree-row.draft .draft-tag {
+  margin-left: auto; font: 9px var(--font-mono); text-transform: uppercase;
+  letter-spacing: .1em; color: var(--accent);
+  border: 1px solid var(--accent-line); border-radius: 999px; padding: 1px 6px;
+}
+
+/* Explorer drag and drop. The dragged row dims, the folder that would receive
+   it lights up, and folders that cannot take it are visibly blocked out. */
+.tree-row[draggable="true"] { cursor: grab; }
+.tree-row[draggable="true"]:active { cursor: grabbing; }
+.tree-row.drag-source { opacity: .45; }
+.tree-row.drop-into { background: var(--accent-tint); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tree-row.drop-blocked { opacity: .32; cursor: not-allowed; }
+.explorer.drop-root { box-shadow: inset 0 0 0 1px var(--accent-line); border-radius: 8px; }
+/* While a finger is dragging, the rail must not scroll underneath it. */
+.explorer.touch-dragging { touch-action: none; user-select: none; -webkit-user-select: none; }
+.tree-root-drop {
+  display: flex; align-items: center; gap: 7px; margin: 8px 6px 2px; padding: 7px 9px;
+  border: 1px dashed var(--line-2); border-radius: 7px;
+  font-size: 11px; color: var(--muted-2); transition: border-color .15s, color .15s, background .15s;
+}
+.explorer.dragging .tree-root-drop { border-color: var(--accent-line); color: var(--muted); }
+.tree-root-drop.drop-into { border-style: solid; border-color: var(--accent-line); background: var(--accent-tint); color: var(--text); }
+.tree-drag-ghost {
+  position: fixed; z-index: 9999; pointer-events: none;
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 5px 10px; border-radius: 6px; font-size: 12px;
+  background: var(--card-2); border: 1px solid var(--accent-line); color: var(--text);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .38);
+  transform: translate(-50%, -150%);
+}
+.space-row {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 9px 10px; border-radius: 9px; text-align: left;
+  border: 1px solid transparent; color: var(--soft); font-size: 12.5px;
+}
+.space-row:hover { background: var(--accent-soft); color: var(--text); }
+.space-row.on { border-color: var(--accent-line); background: var(--accent-tint); color: var(--text); }
 
 .notes-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.notes-topbar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.notes-topbar { position: relative; z-index: 4; display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; background: var(--bg); }
 .notes-topbar .grow { flex: 1; }
+/* Files / Graph must be reachable on a phone, where the explorer rail (and its
+   own view switch) is off-canvas. */
+.notes-topbar-view { display: none; }
+@media (max-width: 760px) { .notes-topbar-view { display: inline-flex; } }
 .notes-topbar .search { width: 210px; height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--muted-2); }
 .notes-topbar .search input { width: 100%; border: 0; outline: 0; background: none; font-size: 12px; color: var(--text); }
 .notes-topbar .search .ico { width: 14px; height: 14px; }
@@ -547,6 +631,13 @@
 .note-format-bar button.on { color: var(--accent); background: var(--accent-soft); }
 .note-format-bar .sep { width: 1px; height: 16px; background: var(--line); margin: 0 2px; flex: none; }
 .note-body { min-height: 260px; outline: 0; font-size: 14.5px; line-height: 1.75; color: var(--soft); }
+/* Long words and links must never run past the note or the page, in edit or
+   read mode. */
+.note-body, .note-body * { overflow-wrap: anywhere; word-break: break-word; }
+.note-body { max-width: 100%; }
+/* Notes carry their own reading font. Changing the interface font in settings
+   must never reflow the text you already wrote. */
+.note-body, .journal-body { font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif; }
 .note-body:empty::before { content: attr(data-placeholder); color: var(--muted-2); }
 .note-body h1, .note-body h2, .note-body h3 { margin: 18px 0 8px; color: var(--text); font-family: var(--font-display); font-weight: 400; line-height: 1.25; }
 .note-body h1 { font-size: 27px; } .note-body h2 { font-size: 22px; } .note-body h3 { font-size: 18px; }
@@ -562,6 +653,16 @@
 .note-body .wikilink { color: var(--accent); border-bottom: 1px dashed var(--accent-line); }
 .note-rail { position: absolute; right: 16px; top: 76px; width: 188px; display: none; }
 .notes-main.rail-open .note-rail { display: block; }
+/* The rail was drawn on top of the note. It now steps aside on screens too
+   narrow for both, and on wide ones the editor reserves room for it. */
+@media (max-width: 1299px) {
+  .note-rail { display: none !important; }
+}
+@media (min-width: 1300px) {
+  /* Pin the note's right edge clear of the rail instead of trusting the
+     centring maths — the canvas is wider than the viewport's content box. */
+  .notes-main.rail-open .note-editor { max-width: 620px; margin-left: auto; margin-right: 220px; }
+}
 .note-rail .rail-block { margin-bottom: 14px; font-size: 11px; }
 .note-rail h5 { font: 500 9px var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted-2); margin-bottom: 6px; }
 .note-rail a, .note-rail span { display: block; color: var(--muted); padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -621,6 +722,11 @@
 .cat-block-head b { margin-left: auto; font: 500 10px var(--font-mono); color: var(--muted); }
 .cat-hobby { display: flex; justify-content: space-between; gap: 8px; padding: 4px 9px; font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line); }
 .cat-hobby b { font-family: var(--font-mono); font-weight: 400; color: var(--muted-2); }
+/* Habit rows inside a hobby now carry their own actions. */
+.cat-hobby > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-hobby b { margin-left: auto; }
+.cat-hobby .link-btn { font-size: 10px; padding: 0 2px; }
+.cat-habit-add { display: inline-flex; align-items: center; gap: 4px; margin: 6px 9px 3px; font-size: 10.5px; }
 
 /* 3D scene */
 .scene-shell { position: relative; height: calc(100vh - var(--topbar-h) - 26px); min-height: 520px; border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; background: #07060b; }
@@ -747,8 +853,6 @@
   .challenge-banner { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
   .challenge-actions .open-label { display: none; }
   .challenge-actions .btn.outline { flex: 0 0 auto; padding: 0 9px; }
-  .history-card { grid-template-columns: 210px minmax(0, 1fr) auto; }
-  .history-cover { width: 210px; }
   .challenge-lower { grid-template-columns: 1fr; }
   .cal-lower { grid-template-columns: 1fr; }
   .analysis-block { grid-template-columns: 1fr; }
@@ -774,12 +878,14 @@
   .quote-body blockquote { font-size: 23px; }
   .quote-nav { left: 18px; bottom: 14px; }
   .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .challenge-banner { grid-template-columns: minmax(0, 7fr) minmax(108px, 3fr); min-height: 252px; }
-  .challenge-banner .banner-art { min-height: 252px; }
-  .challenge-banner .banner-art::after { background: linear-gradient(90deg, transparent 40%, var(--card) 97%); }
-  .challenge-banner .banner-copy { padding: 14px 10px; margin: 0; position: relative; }
-  .challenge-banner h2 { font-size: 16px; line-height: 1.15; }
-  .challenge-banner p { font-size: 10px; line-height: 1.4; margin: 7px 0 10px; }
+  /* One column on a phone: the copy used to sit in a 3fr strip and spill
+     across the artwork. Art on top, copy under it. */
+  .challenge-banner { grid-template-columns: 1fr; min-height: 0; }
+  .challenge-banner .banner-art { min-height: 148px; }
+  .challenge-banner .banner-art::after { background: linear-gradient(180deg, transparent 45%, var(--card) 100%); }
+  .challenge-banner .banner-copy { padding: 14px 14px 16px; margin: 0; position: relative; }
+  .challenge-banner h2 { font-size: 20px; line-height: 1.15; }
+  .challenge-banner p { font-size: 11.5px; line-height: 1.45; margin: 7px 0 10px; }
   .challenge-banner .banner-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .challenge-banner .banner-actions .btn { justify-content: center; min-height: 30px; height: auto; padding: 5px 6px; font-size: 10px; line-height: 1.15; white-space: normal; }
   .challenge-info { padding: 14px; gap: 6px; }
@@ -793,6 +899,11 @@
   .challenge-card .w-full-mobile { display: none; }
   .habit-table { font-size: 11px; }
   .habit-cell, .habit-cell button { width: 30px; }
+  /* One rhythm from the toolbar down to the panels: same gap, same margins. */
+  .cal-toolbar { margin: 10px 0 12px; gap: 8px; }
+  .cal-grid-head { margin-bottom: 8px; }
+  .cal-lower { margin-top: 16px; gap: 10px; }
+  .consistency-panel { gap: 14px; padding: 14px; }
   .cal-cell { min-height: 74px; padding: 5px; }
   .cal-line.event, .cal-cell .progress { display: none; }
   .cal-grid-head div { font-size: 8px; }
@@ -822,7 +933,10 @@
 }
 
 @media (max-width: 640px) {
-  .image-position-preview { aspect-ratio: 1 / 1; }
+  /* Covers are landscape on a phone too: a challenge image is 16:9, only
+     avatars, icons and frames stay square. */
+  .image-position-preview { aspect-ratio: 16 / 9; }
+  .cover-drop { aspect-ratio: 16 / 9; }
   .challenge-card { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); grid-template-rows: minmax(0, 1fr); min-height: 208px; height: auto; }
   .challenge-cover { aspect-ratio: auto; height: 100%; min-height: 208px; }
   .challenge-info { padding: 10px 8px; gap: 4px; }
@@ -833,6 +947,73 @@
   .challenge-actions .btn.icon { width: 28px; height: 28px; }
   .challenge-actions .btn.outline { flex: 0 0 auto; padding-inline: 7px; }
 }
+
+/* settings — notification cards, in the same language as Appearance */
+.notify-card { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 14px; margin-top: 12px; }
+.notify-head { display: flex; align-items: flex-start; gap: 12px; }
+.notify-head > .switch { margin-left: auto; flex: none; }
+.notify-copy { display: grid; gap: 3px; min-width: 0; }
+.notify-copy b { font: 500 12.5px/1.4 var(--font-body, inherit); color: var(--text); }
+.notify-copy span { font-size: 11px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.notify-list { display: grid; gap: 0; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+.notify-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; }
+.notify-row + .notify-row { border-top: 1px solid var(--line); }
+.notify-row .notify-copy { flex: 1; }
+.notify-row .switch { flex: none; }
+.notify-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: .65; flex: none; }
+.notify-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* Font files live in the same table as notifications. */
+.font-pick { flex: none; cursor: pointer; margin: 0; }
+.font-file-name { font: 10.5px var(--font-mono); color: var(--muted-2); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notify-row .link-btn { flex: none; }
+/* Modules that are not built yet read as unavailable instead of pretending. */
+/* .soon is the full-page "coming soon" screen, so the row modifier needs its
+   own name or the rows inherit that 80px-padded grid. */
+.module-row.module-soon { opacity: .55; }
+.module-row.module-soon .switch { pointer-events: none; }
+.module-row .mname .badge {
+  margin-left: 6px;
+  vertical-align: middle;
+  font-size: 8px;
+  line-height: 1.5;
+  padding: 0 5px;
+}
+/* The drawer needs its own way out on a phone. */
+.side-close { display: none; }
+@media (max-width: 760px) {
+  .side-close { display: grid; }
+}
+/* Tabs read like a browser's tab strip: numbered square + title + close. */
+.tab-strip { display: grid; gap: 4px; }
+.tab-item { display: flex; align-items: center; gap: 6px; border-radius: 9px; border: 1px solid transparent; }
+.tab-item:hover { background: var(--accent-soft); }
+.tab-item.on { border-color: var(--accent-line); background: var(--accent-tint); }
+.tab-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 9px 10px; text-align: left; }
+.tab-index {
+  width: 22px; height: 22px; display: grid; place-items: center; flex: none;
+  border: 1px solid var(--line-2); border-radius: 6px;
+  font: 10px var(--font-mono); color: var(--muted-2);
+}
+.tab-item.on .tab-index { border-color: var(--accent-line); color: var(--accent); }
+.tab-title { font-size: 12.5px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-close { flex: none; padding: 8px; border-radius: 7px; color: var(--muted-2); }
+.tab-close:hover { color: var(--text); background: var(--bg); }
+.notify-advanced { padding: 0; }
+.notify-advanced summary { position: relative; list-style: none; cursor: pointer; padding: 14px 34px 14px 14px; display: grid; gap: 3px; }
+.notify-advanced summary::-webkit-details-marker { display: none; }
+.notify-advanced summary::after { content: '+'; position: absolute; right: 26px; color: var(--muted-2); }
+.notify-advanced[open] summary::after { content: '–'; }
+.notify-advanced .notify-body { padding: 0 14px 14px; }
+.notify-advanced[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.feature-soon { display: grid; gap: 8px; padding: 14px; border: 1px dashed var(--line-2); border-radius: 10px; background: var(--card); }
+.feature-soon p { font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+.h-row-actions { white-space: nowrap; text-align: right; }
+.h-row-actions .link-btn { margin-left: 8px; }
+.hrow-title { display: block; }
+.hobby-table td .cat { display: block; font-size: 10px; color: var(--muted-2); }
+
+/* History inherits .challenge-card's own responsive rules on purpose: the card
+   has to look and reflow exactly like the one on the Challenges page. */
 
 /* ============================ final refinements ========================== */
 .view.flush { max-width: none; padding: 0; }
@@ -984,16 +1165,66 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
 }
 
 /* ======================= poly notes graph: live + clickable ============== */
-.graph-svg { touch-action: none; }
+.graph-svg { touch-action: none; cursor: grab; }
+.graph-svg.panning { cursor: grabbing; }
+.graph-node { cursor: grab; }
+.graph-node.dragging { cursor: grabbing; }
 .graph-node circle { transition: opacity .15s, stroke .15s, fill .15s; }
 .graph-node.note circle { fill: color-mix(in srgb, var(--accent) 62%, var(--soft)); }
 .graph-node:hover circle, .graph-node.dragging circle { opacity: 1; stroke: var(--accent); stroke-width: 1.5; }
 .graph-node.note text { opacity: 0; transition: opacity .15s; }
 .graph-node.note:hover text, .graph-node.note:focus-visible text, .graph-node.note.dragging text { opacity: 1; }
+/* A vault with few notes draws a few large nodes; hiding their names made the
+   graph read as an empty page. Show labels while the graph is small. */
+.graph-svg.labels-on .graph-node.note text { opacity: 1; }
+.graph-svg.labels-on .graph-node.note circle { opacity: 1; }
 .graph-node:focus-visible { outline: none; }
 .graph-edge.wiki { animation: graph-dash 14s linear infinite; }
 @keyframes graph-dash { to { stroke-dashoffset: -160; } }
 @media (prefers-reduced-motion: reduce) {
   .graph-node circle, .graph-node.note text { transition: none; }
   .graph-edge.wiki { animation: none; }
+}
+
+/* ---------------------------- body model choice --------------------------- */
+.gender-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.gender-option {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+  text-align: left;
+  color: var(--muted);
+  transition: border-color .15s, background .15s;
+}
+.gender-glyph { grid-row: 1 / span 2; display: grid; place-items: center; width: 30px; }
+.gender-glyph svg { width: 22px; height: 33px; fill: currentColor; opacity: .7; }
+.gender-name { font-size: 12.5px; color: var(--text); line-height: 1.3; }
+.gender-note { font-size: 10.5px; color: var(--muted); line-height: 1.3; }
+.gender-option:hover { border-color: var(--line-2); }
+.gender-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gender-option[aria-checked="true"] { border-color: var(--accent); background: var(--accent-tint); }
+.gender-option[aria-checked="true"] svg { opacity: 1; }
+
+@media (max-width: 420px) {
+  .gender-pick { grid-template-columns: 1fr; }
+}
+
+/* The welcome banner stays side-by-side at every width, exactly like a
+   challenge card: art left, copy right. It used to stack under 760px, which is
+   what made it look like a different component. */
+@media (max-width: 760px) {
+  .challenge-banner { grid-template-columns: 70% minmax(0, 30%); min-height: 0; }
+  .challenge-banner .banner-art { min-height: 0; height: 100%; }
+  .challenge-banner .banner-art::after { background: linear-gradient(90deg, transparent 55%, var(--card) 100%); }
+  .challenge-banner .banner-copy { padding: 12px 12px 12px 4px; }
+  .challenge-banner h2 { font-size: 16px; line-height: 1.2; }
+  .challenge-banner p { font-size: 10.5px; line-height: 1.45; margin: 6px 0 8px; }
+  .challenge-banner .banner-actions { display: grid; gap: 6px; }
+  .challenge-banner .banner-actions .btn { justify-content: center; min-height: 28px; height: auto; padding: 4px 6px; font-size: 10px; line-height: 1.15; white-space: normal; }
 }

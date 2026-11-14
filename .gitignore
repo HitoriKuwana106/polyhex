@@ -1,1 +1,3 @@
 /freebuff-sites-build/
+/tools/node_modules/
+/tools/.npm-cache/

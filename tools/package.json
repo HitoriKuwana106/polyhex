@@ -1,0 +1,14 @@
+{
+  "name": "polyhex-tools",
+  "private": true,
+  "type": "module",
+  "description": "Playwright + Chromium harness for the PolyHex static app.",
+  "scripts": {
+    "test": "node smoke-test.mjs",
+    "smoke": "node smoke-test.mjs",
+    "shot": "node shot.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}

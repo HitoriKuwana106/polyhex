@@ -627,9 +627,10 @@
         '</div>' +
         (category.links.length
           ? '<div class="shortcut-row">' + category.links.map(function (link, linkIndex) {
-              return '<button class="shortcut" data-shortcut="' + catIndex + ':' + linkIndex + '">' +
+              /* The tile opens the site; the pencil inside it edits the tile. */
+              return '<button class="shortcut" data-shortcut-open="' + catIndex + ':' + linkIndex + '" title="Open ' + U.escapeHTML(link.url || '') + '">' +
                 '<span class="sicon">' + iconMarkup(link) + '</span>' + U.escapeHTML(link.name) +
-                '<span class="edit-tag">' + PH.icon('pencil', 'ico-sm') + '</span>' +
+                '<span class="edit-tag" data-shortcut-edit="' + catIndex + ':' + linkIndex + '" role="button" aria-label="Edit ' + U.escapeHTML(link.name) + '">' + PH.icon('pencil', 'ico-sm') + '</span>' +
               '</button>';
             }).join('') + '</div>'
           : '<p class="tiny muted">Empty row. Add the first site.</p>') +
@@ -897,11 +898,28 @@
     el.querySelectorAll('[data-cat-add]').forEach(function (btn) { btn.onclick = guard(function () { openCategoryModal(null); }); });
     el.querySelectorAll('[data-cat-edit]').forEach(function (btn) { btn.onclick = guard(function () { openCategoryModal(Number(btn.dataset.catEdit)); }); });
     el.querySelectorAll('[data-cat-add-link]').forEach(function (btn) { btn.onclick = guard(function () { openShortcutModal(Number(btn.dataset.catAddLink), null); }); });
-    el.querySelectorAll('[data-shortcut]').forEach(function (btn) {
-      btn.onclick = guard(function () {
-        const parts = btn.dataset.shortcut.split(':').map(Number);
-        openShortcutModal(parts[0], parts[1]);
+    /* The tile opens the site, the pencil inside it opens the editor. Before,
+       the whole tile opened the editor, which is why shortcuts never launched. */
+    el.querySelectorAll('[data-shortcut-open]').forEach(function (btn) {
+      btn.onclick = guard(function (event) {
+        const edit = event.target.closest ? event.target.closest('[data-shortcut-edit]') : null;
+        if (edit) {
+          event.preventDefault();
+          event.stopPropagation();
+          const bits = edit.dataset.shortcutEdit.split(':').map(Number);
+          openShortcutModal(bits[0], bits[1]);
+          return;
+        }
+        const parts = btn.dataset.shortcutOpen.split(':').map(Number);
+        const category = (PH.state.shortcutCategories || [])[parts[0]];
+        const link = category && category.links ? category.links[parts[1]] : null;
+        if (!link) return;
+        if (PH.ui.openExternal) PH.ui.openExternal(link.url);
+        else window.open(link.url, '_blank', 'noopener');
       });
+      btn.onkeydown = function (event) {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); btn.click(); }
+      };
     });
 
     /* streak notice */

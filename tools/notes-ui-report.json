@@ -1,0 +1,103 @@
+{
+  "checks": [
+    {
+      "name": "no Files/Graph switch in the sidebar",
+      "actual": 0,
+      "wanted": 0,
+      "ok": true
+    },
+    {
+      "name": "Files/Graph still in the top tabs",
+      "actual": 2,
+      "wanted": 2,
+      "ok": true
+    },
+    {
+      "name": "add note + folder above the tree",
+      "actual": [
+        "new-folder",
+        "new-note"
+      ],
+      "wanted": [
+        "new-folder",
+        "new-note"
+      ],
+      "ok": true
+    },
+    {
+      "name": "no duplicate add buttons under the tree",
+      "actual": [
+        "sort",
+        "reveal",
+        "expand"
+      ],
+      "wanted": [
+        "sort",
+        "reveal",
+        "expand"
+      ],
+      "ok": true
+    },
+    {
+      "name": "node follows the drag",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "graph still animating after the drag",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "wheel zooms in",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "background drag pans",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "clicking a node switches to Files",
+      "actual": "note",
+      "wanted": "note",
+      "ok": true
+    },
+    {
+      "name": "Files tab is highlighted",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "Graph tab is no longer highlighted",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    },
+    {
+      "name": "the note is open",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "mobile keeps the top-tab switch visible",
+      "actual": true,
+      "wanted": true,
+      "ok": true
+    },
+    {
+      "name": "mobile has no horizontal overflow",
+      "actual": false,
+      "wanted": false,
+      "ok": true
+    }
+  ],
+  "errors": []
+}

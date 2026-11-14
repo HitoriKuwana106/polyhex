@@ -134,6 +134,24 @@ LABEL: '',
       });
       writeVFS(vfs);
     },
+    /* The flat key/value store cannot hold an empty folder, so a key means
+       "file" and a prefix means "folder"; nothing at all means "missing". */
+    stat: async function (path) {
+      const target = norm(path);
+      if (!target) return 'directory';
+      const vfs = readVFS();
+      if (vfs[target] != null) return 'file';
+      const prefix = target + '/';
+      return Object.keys(vfs).some(function (key) { return key.startsWith(prefix); }) ? 'directory' : null;
+    },
+    mkdir: async function () { /* folders exist only as key prefixes here */ },
+    readBlob: async function (path) {
+      const vfs = readVFS();
+      const value = vfs[norm(path)];
+      if (value == null) throw new Error('File not found: ' + path);
+      if (String(value).startsWith('data:')) return dataURLToBlob(value);
+      return new Blob([String(value)], { type: 'text/plain' });
+    },
   };
 
   /* ------------------------------ handle-backed ------------------------------ */
@@ -196,6 +214,26 @@ LABEL: '',
       const name = list.pop();
       const dir = await dirAt(root, list.join('/'), false);
       await dir.removeEntry(name, { recursive: true });
+    },
+    stat: async function (path) {
+      const root = await rootHandle();
+      const list = parts(path);
+      const name = list.pop();
+      if (!name) return 'directory';
+      let dir;
+      try { dir = await dirAt(root, list.join('/'), false); } catch (e) { return null; }
+      try { await dir.getFileHandle(name, { create: false }); return 'file'; } catch (e) { /* not a file */ }
+      try { await dir.getDirectoryHandle(name, { create: false }); return 'directory'; } catch (e) { /* not a folder */ }
+      return null;
+    },
+    mkdir: async function (path) {
+      const root = await rootHandle();
+      await dirAt(root, path, true);
+    },
+    readBlob: async function (path) {
+      const root = await rootHandle();
+      const handle = await fileAt(root, path, false);
+      return await handle.getFile();
     },
   };
 
@@ -356,6 +394,88 @@ LABEL: '',
   async function remove(path) { return backend().remove(path); }
   async function exists(path) {
     try { await readFile(path); return true; } catch (e) { return false; }
+  }
+
+  async function stat(path) { return backend().stat(path); }
+  async function mkdir(path) { return backend().mkdir(path); }
+  async function readBlob(path) { return backend().readBlob(path); }
+
+  /* Extensions we round-trip as text. Everything else is copied as bytes so
+     images, PDFs and other media survive a move unchanged. */
+  const TEXT_EXT = /\.(md|markdown|txt|json|csv|tsv|html?|css|js|mjs|cjs|svg|xml|ya?ml|nomedia|webmanifest)$/i;
+
+  function extOf(name) {
+    const match = String(name).match(/\.[^.]+$/);
+    return match ? match[0] : '';
+  }
+
+  async function copyFile(from, to) {
+    const ext = extOf(nameOf(from));
+    if (!ext || TEXT_EXT.test(ext)) await writeFile(to, await readFile(from));
+    else await writeBinary(to, await readBlob(from));
+  }
+
+  /* Never overwrite a file that is already there: "Note.md" becomes
+     "Note 2.md", the same way a desktop file manager behaves. */
+  async function uniquePath(path) {
+    if (!(await stat(path))) return path;
+    const parent = parentOf(path);
+    const name = nameOf(path);
+    const ext = extOf(name);
+    const base = ext && name !== ext ? name.slice(0, -ext.length) : name;
+    const suffix = ext && name !== ext ? ext : '';
+    for (let i = 2; i < 500; i++) {
+      const candidate = (parent ? parent + '/' : '') + base + ' ' + i + suffix;
+      if (!(await stat(candidate))) return candidate;
+    }
+    throw new Error('Too many files are already called “' + name + '”.');
+  }
+
+  /* Move a file or a whole folder into another folder. `toDir` is the
+     destination *folder*, so dropping onto a folder moves into it; pass the
+     vault root (or '') to move something back to the top.
+     A folder can never be moved into itself or one of its own descendants —
+     that would detach the subtree and lose the files on disk. */
+  async function movePath(from, toDir) {
+    if (state.status !== 'ready') throw new Error('Set up storage first.');
+    const src = norm(from);
+    const dest = norm(toDir);
+    if (!src) throw new Error('Nothing to move.');
+    const kind = await stat(src);
+    if (!kind) throw new Error('That file or folder no longer exists.');
+    if (kind === 'directory' && (dest === src || dest.indexOf(src + '/') === 0)) {
+      throw new Error('A folder cannot be moved into itself.');
+    }
+    if (dest && (await stat(dest)) !== 'directory') throw new Error('The destination is not a folder.');
+    if (parentOf(src) === dest) return { from: src, to: src, kind: kind, files: 0, unchanged: true };
+
+    const target = await uniquePath(dest ? dest + '/' + nameOf(src) : nameOf(src));
+
+    if (kind === 'file') {
+      await copyFile(src, target);
+      await backend().remove(src);
+      return { from: src, to: target, kind: 'file', files: 1 };
+    }
+
+    const dirs = [];
+    const files = [];
+    async function walk(path, rel) {
+      const entries = await readDir(path);
+      for (const entry of entries) {
+        const child = path + '/' + entry.name;
+        const childRel = rel ? rel + '/' + entry.name : entry.name;
+        if (entry.kind === 'directory') { dirs.push(childRel); await walk(child, childRel); }
+        else files.push({ from: child, rel: childRel });
+      }
+    }
+    await walk(src, '');
+    /* Copy first, delete last: an interrupted move leaves the original
+       intact rather than half a vault. */
+    await mkdir(target);
+    for (const rel of dirs) await mkdir(target + '/' + rel);
+    for (const file of files) await copyFile(file.from, target + '/' + file.rel);
+    await backend().remove(src);
+    return { from: src, to: target, kind: 'directory', files: files.length };
   }
 
   async function listFiles(prefix) {
@@ -622,6 +742,10 @@ LABEL: '',
     writeBinary: writeBinary,
     remove: remove,
     exists: exists,
+    stat: stat,
+    mkdir: mkdir,
+    readBlob: readBlob,
+    movePath: movePath,
     listFiles: listFiles,
     stats: stats,
     fileURL: fileURL,

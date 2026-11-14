@@ -10,36 +10,129 @@
   const THREE_URL = new URL('vendor/three.module.js', APP_URL).href;
   const FBX_LOADER_URL = new URL('vendor/three/examples/jsm/loaders/FBXLoader.js', APP_URL).href;
   const GEOMETRY_UTILS_URL = new URL('vendor/three/examples/jsm/utils/BufferGeometryUtils.js', APP_URL).href;
-  const BODY_MODEL_URL = new URL('assets/models/male body.fbx', APP_URL).href;
+  /* The female figure ships as assets/models/Female_Base.fbx. The other names
+     are kept so a renamed copy still resolves; without any of them the female
+     form is generated procedurally, so the choice never shows the male mesh. */
+  const BODY_MODEL_PATHS = {
+    male: ['assets/models/male body.fbx'],
+    female: ['assets/models/Female_Base.fbx', 'assets/models/female base.fbx', 'assets/models/female body.fbx', 'assets/models/female.fbx'],
+  };
+  const MISSING_MODEL = 'polyhex-missing-body-model';
   const PIXEL_RATIO_CAPS = { performance: 0.8, balanced: 1.25, high: 1.5 };
   let threePromise = null;
-  let bodyGeometryPromise = null;
+  const bodyGeometryPromises = {};
   function loadThree() {
     if (!threePromise) threePromise = import(THREE_URL);
     return threePromise;
   }
 
-  function loadBodyGeometry() {
-    if (!bodyGeometryPromise) {
-      bodyGeometryPromise = Promise.all([
-        import(FBX_LOADER_URL),
-        import(GEOMETRY_UTILS_URL),
-        fetch(BODY_MODEL_URL),
-      ]).then(async function (results) {
-        const loaderModule = results[0];
-        const geometryUtils = results[1];
-        const response = results[2];
-        if (!response.ok) throw new Error('The male body model could not be loaded.');
+  function loadBodyGeometry(gender, three) {
+    const key = gender === 'female' ? 'female' : 'male';
+    if (!bodyGeometryPromises[key]) {
+      bodyGeometryPromises[key] = loadFbxGeometry(key).catch(function (error) {
+        if (key === 'female') {
+          const geometry = proceduralBodyGeometry('female', three);
+          if (geometry) return geometry;
+        }
+        delete bodyGeometryPromises[key];
+        throw error;
+      });
+    }
+    return bodyGeometryPromises[key];
+  }
+
+  /* No female FBX on disk: build the same surface-nets mesh from the female
+     field. `three` comes from the viewer, since the module is only imported
+     once the scene is being built. */
+  function proceduralBodyGeometry(gender, three) {
+    if (!three) return null;
+    const built = bodyGeometry(gender === 'female' ? 0.017 : 0.019, gender === 'female' ? femaleField : bodyField);
+    if (!built || !built.positions.length || !built.indices.length) return null;
+    const geometry = new three.BufferGeometry();
+    geometry.setAttribute('position', new three.BufferAttribute(built.positions, 3));
+    geometry.setIndex(built.indices);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  async function loadFbxGeometry(gender) {
+    const urls = (BODY_MODEL_PATHS[gender] || BODY_MODEL_PATHS.male).map(function (path) {
+      return new URL(path, APP_URL).href;
+    });
+    const results = await Promise.all([
+      import(FBX_LOADER_URL),
+      import(GEOMETRY_UTILS_URL),
+      (async function () {
+        for (let index = 0; index < urls.length; index++) {
+          const response = await fetch(urls[index]);
+          if (response.ok) return { response: response, url: urls[index] };
+        }
+        return null;
+      })(),
+    ]).catch(function (error) {
+      throw error;
+    });
+    const loaderModule = results[0];
+    const geometryUtils = results[1];
+    const found = results[2];
+    if (!found) throw new Error(MISSING_MODEL);
+    const BODY_MODEL_URL = found.url;
+    const response = found.response;
+    {
         const root = new loaderModule.FBXLoader().parse(await response.arrayBuffer(), new URL('.', BODY_MODEL_URL).href);
         root.updateMatrixWorld(true);
-        let sourceMesh = null;
-        root.traverse(function (object) { if (!sourceMesh && object.isMesh) sourceMesh = object; });
-        if (!sourceMesh) throw new Error('The FBX does not contain a mesh.');
+        const meshes = [];
+        root.traverse(function (object) {
+          if (object.isMesh && object.geometry && object.visible !== false) meshes.push(object);
+        });
+        if (!meshes.length) throw new Error('The FBX does not contain a mesh.');
 
-        const geometry = geometryUtils.mergeVertices(sourceMesh.geometry, 0.00001);
+        /* A character FBX often ships as many separate meshes — body, hair,
+           boots, eyes. Merge every one so the hologram shows the whole figure
+           rather than whichever mesh happened to come first. Positions are
+           baked into world space and everything except position is dropped,
+           which is exactly what mergeGeometries needs. */
+        const parts = meshes.map(function (mesh) {
+          let part = mesh.geometry.clone();
+          ['normal', 'uv', 'uv1', 'uv2', 'uv3', 'color', 'skinIndex', 'skinWeight', 'tangent'].forEach(function (name) {
+            if (part.getAttribute(name)) part.deleteAttribute(name);
+          });
+          if (part.index) part = part.toNonIndexed();
+          part.applyMatrix4(mesh.matrixWorld);
+          return part;
+        }).filter(function (part) { return part.attributes.position.count > 0; });
+        /* A character FBX is often exported as many separate meshes: the body,
+           the head, hands, feet, hair. Keeping only the densest one left the
+           female figure headless and without feet, because her body mesh is
+           93% of the total height and every other piece reached past it. Keep
+           every piece that is not a duplicate shell instead. A piece whose box
+           sits inside a larger piece's box is the same surface drawn twice, and
+           drawing those together is what made the skin look speckled. */
+        parts.forEach(function (part) { part.computeBoundingBox(); });
+        parts.sort(function (a, b) { return b.attributes.position.count - a.attributes.position.count; });
+        const kept = [];
+        parts.forEach(function (part) {
+          const box = part.boundingBox;
+          const span = Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z);
+          const tol = Math.max(0.0001, span * 0.01);
+          const nested = kept.some(function (other) {
+            const outer = other.boundingBox;
+            return box.min.x >= outer.min.x - tol && box.max.x <= outer.max.x + tol &&
+              box.min.y >= outer.min.y - tol && box.max.y <= outer.max.y + tol &&
+              box.min.z >= outer.min.z - tol && box.max.z <= outer.max.z + tol;
+          });
+          if (nested) { part.dispose(); return; }
+          kept.push(part);
+        });
+        if (!kept.length) throw new Error('The FBX does not contain a mesh.');
+        const merged = kept.length > 1 ? geometryUtils.mergeGeometries(kept, false) : kept[0];
+        const source = merged || kept[0];
+
+        const geometry = geometryUtils.mergeVertices(source, 0.00001);
         geometry.deleteAttribute('normal');
         geometry.computeVertexNormals();
-        geometry.applyMatrix4(sourceMesh.matrixWorld);
         geometry.computeBoundingBox();
         const bounds = geometry.boundingBox;
         const height = bounds.max.y - bounds.min.y;
@@ -54,6 +147,7 @@
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
 
+        kept.forEach(function (part) { if (part !== source) part.dispose(); });
         root.traverse(function (object) {
           if (object.geometry) object.geometry.dispose();
           const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -64,17 +158,21 @@
           });
         });
         return geometry;
-      }).catch(function (error) {
-        bodyGeometryPromise = null;
-        throw error;
-      });
     }
-    return bodyGeometryPromise;
   }
 
   function accentCss() {
     const value = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
-    return value || '#f4f2f8';
+    const source = value || '#f4f2f8';
+    /* The stage behind the body is always near-black. A near-black light-mode
+       accent would draw an invisible figure, so keep the hologram bright. */
+    const hex = /^#?([0-9a-f]{6})$/i.exec(source);
+    if (hex) {
+      const n = parseInt(hex[1], 16);
+      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      if ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55) return '#ece9f5';
+    }
+    return source;
   }
 
   /* ============================== body field ============================== */
@@ -169,17 +267,70 @@
     return d;
   }
 
+  /* The female form: narrower shoulders, a defined waist, wider hips and a
+     softer chest. Same height envelope as the male figure so the camera, the
+     platform and the Mind/Body/Soul anchors line up exactly. */
+  function femaleField(x, y, z) {
+    let d = 1e9;
+    const k = 0.038;
+
+    // head, jaw and neck
+    d = smin(d, ellipsoid(x, y, z, 0, 1.572, 0.004, 0.085, 0.112, 0.096), k * 1.4);
+    d = smin(d, ellipsoid(x, y, z, 0, 1.514, 0.024, 0.062, 0.05, 0.073), k * 1.3);
+    d = smin(d, capsule(x, y, z, 0, 1.432, 0.002, 0, 1.486, 0.006, 0.034), k);
+    d = smin(d, capsule(x, y, z, 0, 1.424, -0.006, 0.106, 1.35, -0.006, 0.029), k * 1.2);
+    d = smin(d, capsule(x, y, z, 0, 1.424, -0.006, -0.106, 1.35, -0.006, 0.029), k * 1.2);
+
+    // ribcage, bust, waist and hips
+    d = smin(d, ellipsoid(x, y, z, 0, 1.238, 0, 0.132, 0.134, 0.089), k * 1.7);
+    d = smin(d, ellipsoid(x, y, z, 0.052, 1.252, 0.072, 0.07, 0.058, 0.05), k * 0.5);
+    d = smin(d, ellipsoid(x, y, z, -0.052, 1.252, 0.072, 0.07, 0.058, 0.05), k * 0.5);
+    d = smin(d, ellipsoid(x, y, z, 0, 1.066, 0.004, 0.093, 0.086, 0.069), k * 1.6);
+    d = smin(d, ellipsoid(x, y, z, 0, 0.906, 0, 0.151, 0.096, 0.091), k * 1.7);
+    d = smin(d, ellipsoid(x, y, z, 0.066, 0.862, -0.068, 0.078, 0.074, 0.062), k * 1.2);
+    d = smin(d, ellipsoid(x, y, z, -0.066, 0.862, -0.068, 0.078, 0.074, 0.062), k * 1.2);
+
+    for (let side = -1; side <= 1; side += 2) {
+      // shoulder, upper arm, forearm, hand
+      d = smin(d, ellipsoid(x, y, z, side * 0.152, 1.3, 0.004, 0.064, 0.064, 0.063), k);
+      d = smin(d, capsule(x, y, z, side * 0.162, 1.286, 0, side * 0.2, 1.09, 0.008, 0.04), k);
+      d = smin(d, ellipsoid(x, y, z, side * 0.194, 1.15, 0.028, 0.037, 0.06, 0.036), k * 0.8);
+      d = smin(d, capsule(x, y, z, side * 0.2, 1.09, 0.008, side * 0.212, 0.878, 0.016, 0.034), k);
+      d = smin(d, ellipsoid(x, y, z, side * 0.21, 1.02, 0.026, 0.027, 0.05, 0.028), k * 0.8);
+      d = smin(d, ellipsoid(x, y, z, side * 0.216, 0.826, 0.02, 0.028, 0.046, 0.022), k * 0.8);
+
+      // thigh, knee, calf and foot
+      const hx = side * 0.076, hy = 0.882;
+      const kx = side * 0.09, ky = 0.468;
+      const ax = side * 0.094, ay = 0.072;
+      d = smin(d, capsule(x, y, z, hx, hy, 0, kx, ky, 0.004, 0.079), k * 1.1);
+      d = smin(d, ellipsoid(x, y, z, side * 0.08, 0.632, 0.034, 0.077, 0.14, 0.058), k * 0.9);
+      d = smin(d, ellipsoid(x, y, z, side * 0.082, 0.622, -0.046, 0.063, 0.121, 0.047), k * 0.9);
+      d = smin(d, ellipsoid(x, y, z, side * 0.091, 0.466, 0.02, 0.048, 0.043, 0.044), k * 0.8);
+      d = smin(d, capsule(x, y, z, kx, ky, 0.004, ax, ay, 0.004, 0.05), k * 1.1);
+      d = smin(d, ellipsoid(x, y, z, side * 0.096, 0.29, -0.036, 0.05, 0.084, 0.046), k * 0.9);
+      d = smin(d, capsule(x, y, z, ax, 0.048, -0.02, ax, 0.048, 0.082, 0.039), k);
+      d = smin(d, ellipsoid(x, y, z, ax, 0.048, 0.1, 0.033, 0.026, 0.029), k * 0.8);
+    }
+
+    // softer grooves: sternum and waist
+    d = Math.max(d, -ellipsoid(x, y, z, 0, 1.255, 0.108, 0.012, 0.072, 0.028));
+    d = Math.max(d, -capsule(x, y, z, -0.05, 1.075, 0.104, 0.05, 1.075, 0.104, 0.012));
+    return d;
+  }
+
   const geometryCache = {};
-  function bodyGeometry(step) {
-    const key = String(step);
-    if (!geometryCache[key]) geometryCache[key] = buildBodyGeometry(step);
+  function bodyGeometry(step, field) {
+    const key = String(step) + ':' + (field === femaleField ? 'female' : 'male');
+    if (!geometryCache[key]) geometryCache[key] = buildBodyGeometry(step, field || bodyField);
     return geometryCache[key];
   }
 
   /* Surface nets: one vertex per crossed voxel cell, quads across grid edges.
      Sampling happens in two passes: a coarse one finds the blocks the body can
      touch, then only those blocks are sampled finely. */
-  function buildBodyGeometry(step) {
+  function buildBodyGeometry(step, fieldFn) {
+    const sampleField = typeof fieldFn === 'function' ? fieldFn : bodyField;
     const minX = -0.43, maxX = 0.43;
     const minY = -0.04, maxY = 1.75;
     const minZ = -0.24, maxZ = 0.24;
@@ -198,7 +349,7 @@
         const y = minY + Math.min(ny - 1, j * 2) * step;
         const row = (k * (by + 1) + j) * (bx + 1);
         for (let i = 0; i <= bx; i++) {
-          coarse[row + i] = bodyField(minX + Math.min(nx - 1, i * 2) * step, y, z);
+          coarse[row + i] = sampleField(minX + Math.min(nx - 1, i * 2) * step, y, z);
         }
       }
     }
@@ -221,7 +372,7 @@
               const y = minY + j * step;
               const row = (k * ny + j) * nx;
               for (let i = i0; i <= i1; i++) {
-                if (field[row + i] === 1e9) field[row + i] = bodyField(minX + i * step, y, z);
+                if (field[row + i] === 1e9) field[row + i] = sampleField(minX + i * step, y, z);
               }
             }
           }
@@ -350,14 +501,14 @@
     '  float rim = pow(1.0 - facing, 2.4);',
     '  float core = pow(facing, 1.6);',
     // fine scanlines drifting upward through object space
-    '  float scan = sin(vLocalY * 190.0 - uTime * 1.25) * 0.5 + 0.5;',
-    '  float scanBand = smoothstep(0.62, 1.0, scan) * 0.10;',
+    '  float scan = sin(vLocalY * 108.0 - uTime * 1.25) * 0.5 + 0.5;',
+    '  float scanBand = smoothstep(0.62, 1.0, scan) * 0.05;',
     '  float feet = smoothstep(0.02, 0.5, vLocalY);',
     '  float head = smoothstep(1.9, 1.2, vLocalY);',
     '  float pulse = 0.94 + 0.06 * sin(uTime * 0.9);',
-    '  vec3 color = uColor * (0.55 + rim * 0.8);',
+    '  vec3 color = uColor * (0.9 + rim * 0.25);',
     '  color += vec3(scanBand) * 0.35;',
-    '  float alpha = (0.10 + core * 0.12 + rim * 0.32 + scanBand * 0.12) * feet * pulse;',
+    '  float alpha = (0.34 + core * 0.12 + rim * 0.14 + scanBand * 0.03) * feet * pulse;',
     '  alpha *= mix(0.6, 1.0, head);',
     '  gl_FragColor = vec4(color, alpha * uOpacity);',
     '}',
@@ -381,6 +532,7 @@
   /* ================================ viewer ================================ */
   function create(container, options) {
     const opts = options || {};
+    const bodyGender = opts.body === 'female' ? 'female' : 'male';
     const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     const canvas = document.createElement('canvas');
@@ -564,7 +716,7 @@
 
       // Keep the platform responsive while the source FBX is parsed.
       loading.style.display = 'flex';
-      loadBodyGeometry().then(function (geometry) {
+      loadBodyGeometry(bodyGender, T).then(function (geometry) {
         if (disposed) return;
         bodyMesh = new T.Mesh(geometry.clone(), material);
         bodyGroup.add(bodyMesh);

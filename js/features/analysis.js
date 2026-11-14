@@ -40,6 +40,23 @@
     return PH.store.allHobbies().filter(function (hobby) { return hobby.categoryId === categoryId; });
   }
 
+  /* Everything that counts as a habit inside one hobby: challenge habits carry
+     the hours, routines are the same habit with no challenge behind it. */
+  function hobbyHabitList(categoryId) {
+    const rows = PH.scoring.hobbyHabitTime(categoryId).map(function (row) {
+      return { name: row.name, seconds: row.seconds, hours: row.hours, source: 'challenge' };
+    });
+    const seen = new Set(rows.map(function (row) { return row.name.toLowerCase(); }));
+    (PH.state.routines || []).forEach(function (routine) {
+      if (routine.categoryId !== categoryId) return;
+      const key = String(routine.name).toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push({ name: routine.name, seconds: 0, hours: null, source: 'routine' });
+    });
+    return rows;
+  }
+
   function sectionPercent(section) {
     if (section === 'all') return PH.scoring.dayStats(U.todayKey()).consistency;
     return Math.round(PH.scoring.sectionTasksFraction(U.todayKey(), section).fraction * 100);
@@ -62,23 +79,182 @@
     return seconds;
   }
 
-  function habitHourRows(section) {
-    return hobbiesFor(section).map(function (hobby) {
-      return { name: hobby.name, seconds: habitSeconds(hobby.name) };
-    }).sort(function (a, b) { return b.seconds - a.seconds; });
+  /* Visit every habit stored in every challenge week, so analysis numbers and
+     edits always agree with the trackers. */
+  function eachPlanHabit(fn) {
+    (PH.state.challenges || []).forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        (challenge.weekPlans[week] || []).forEach(function (habit) { fn(challenge, Number(week), habit); });
+      });
+    });
+  }
+
+  function habitRows(section) {
+    const map = new Map();
+    eachPlanHabit(function (challenge, week, habit) {
+      const category = PH.store.categoryById(habit.categoryId);
+      const rowSection = habit.section || (category && category.section) || challenge.section || 'mind';
+      if (rowSection !== section) return;
+      const key = String(habit.name).toLowerCase();
+      const row = map.get(key) || { name: habit.name, seconds: 0, weeks: 0, category: category ? category.name : '' };
+      row.seconds += PH.scoring.habitTime(challenge, week, habit);
+      row.weeks += 1;
+      map.set(key, row);
+    });
+    return Array.from(map.values()).sort(function (a, b) { return b.seconds - a.seconds; });
   }
 
   function habitsCard(section) {
-    const rows = habitHourRows(section);
+    const rows = habitRows(section);
     return '<section class="an-card card" data-card="habits">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Habits</span></div>' +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Habits</span>' +
+        (rows.length ? '<div class="card-actions"><span class="badge">' + rows.length + '</span></div>' : '') + '</div>' +
       (rows.length
-        ? '<table class="hobby-table mt-2"><thead><tr><th>Habit</th><th>Hours</th></tr></thead><tbody>' +
+        ? '<table class="hobby-table mt-2"><thead><tr><th>Habit</th><th>Hours</th><th></th></tr></thead><tbody>' +
             rows.map(function (row) {
-              return '<tr><td>' + U.escapeHTML(row.name) + '</td><td>' + U.hours(row.seconds) + '</td></tr>';
+              const name = U.escapeHTML(row.name);
+              return '<tr><td><span class="hrow-title">' + name + '</span>' +
+                  (row.category ? '<span class="cat">' + U.escapeHTML(row.category) + '</span>' : '') + '</td>' +
+                '<td>' + U.hours(row.seconds) + '</td>' +
+                '<td class="h-row-actions"><button class="link-btn" data-rename-habit="' + name + '" aria-label="Edit ' + name + '">Edit</button>' +
+                  '<button class="link-btn danger" data-remove-habit="' + name + '" aria-label="Delete ' + name + '">Delete</button></td></tr>';
             }).join('') + '</tbody></table>'
         : PH.ui.empty('analysis', 'No habits to count', 'Habits come from routines and challenge weeks. Add one and its hours appear here.', '')) +
     '</section>';
+  }
+
+  async function renameHabit(name) {
+    const next = await PH.ui.promptModal({ title: 'Edit habit', label: 'Habit name', value: name, confirmLabel: 'Save habit' });
+    if (!next || next === name) return;
+    eachPlanHabit(function (challenge, week, habit) {
+      if (String(habit.name).toLowerCase() === name.toLowerCase()) habit.name = next;
+    });
+    PH.store.commit();
+    PH.refresh();
+    PH.ui.toast('“' + name + '” is now “' + next + '” everywhere', 'ok');
+  }
+
+  async function removeHabit(name) {
+    if (!(await PH.ui.confirm({
+      title: 'Delete “' + name + '”?',
+      message: 'It is removed from every week and challenge, with its checks and hours. The analysis recalculates straight away. This cannot be undone.',
+      confirmLabel: 'Delete habit', danger: true,
+    }))) return;
+    const ids = new Set();
+    eachPlanHabit(function (challenge, week, habit) {
+      if (String(habit.name).toLowerCase() === name.toLowerCase()) ids.add(habit.id);
+    });
+    (PH.state.challenges || []).forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        challenge.weekPlans[week] = (challenge.weekPlans[week] || []).filter(function (habit) {
+          return String(habit.name).toLowerCase() !== name.toLowerCase();
+        });
+      });
+      [challenge.checks || {}, challenge.exempted || {}].forEach(function (map) {
+        Object.keys(map).forEach(function (key) {
+          if (ids.has(key.split(':')[1])) delete map[key];
+        });
+      });
+    });
+    /* The same name can also exist as a daily routine; delete it everywhere. */
+    PH.state.routines = (PH.state.routines || []).filter(function (routine) {
+      return String(routine.name).toLowerCase() !== name.toLowerCase();
+    });
+    PH.store.commit();
+    PH.refresh();
+    PH.ui.toast('Habit deleted', 'ok');
+  }
+
+  /* Edit a habit from the 2D Analysis hobby block. Challenge habits carry an
+     hours-per-time value, so the modal offers it; routines only have a name. */
+  function editHabit(name) {
+    const lower = String(name).toLowerCase();
+    const planHabits = [];
+    eachPlanHabit(function (challenge, week, habit) {
+      if (String(habit.name).toLowerCase() === lower) planHabits.push(habit);
+    });
+    const routines = (PH.state.routines || []).filter(function (routine) {
+      return String(routine.name).toLowerCase() === lower;
+    });
+    const hasHours = planHabits.length > 0;
+    const hours = hasHours ? (planHabits[0].hours || 1) : null;
+    PH.ui.openModal({
+      title: 'Edit habit',
+      body:
+        '<div class="field"><label for="eh-name">Habit</label>' +
+          '<input class="input" id="eh-name" value="' + U.escapeHTML(name) + '" autofocus maxlength="60"></div>' +
+        (hasHours
+          ? '<div class="field mt-3"><label for="eh-hours">Hours per time</label>' +
+            '<input class="input" id="eh-hours" type="number" min="0.1" step="0.1" value="' + hours + '"></div>'
+          : ''),
+      actions: [
+        { label: 'Cancel', kind: 'ghost' },
+        { label: 'Save habit', kind: 'primary', onClick: function (el) {
+          const next = el.querySelector('#eh-name').value.trim();
+          if (!next) { PH.ui.toast('Name the habit.', 'err'); return false; }
+          let nextHours = hours;
+          if (hasHours) {
+            nextHours = Number(el.querySelector('#eh-hours').value);
+            if (!(nextHours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
+          }
+          planHabits.forEach(function (habit) { habit.name = next; if (hasHours) habit.hours = nextHours; });
+          routines.forEach(function (routine) { routine.name = next; });
+          PH.store.commit();
+          PH.refresh();
+          PH.ui.toast('Habit updated', 'ok');
+        } },
+      ],
+    });
+  }
+
+  /* Add a habit to a hobby. Habits only carry hours inside a challenge week, so
+     an active challenge in this section is the first choice; with none running
+     the habit becomes a daily routine, which is where routines already live. */
+  function addHabitToHobby(categoryId) {
+    const category = PH.store.categoryById(categoryId);
+    if (!category) return;
+    const target = PH.store.activeChallenges().filter(function (challenge) {
+      return (challenge.section || '') === category.section;
+    })[0] || null;
+    const week = target ? PH.scoring.weekForDate(target, U.todayKey()) : null;
+    PH.ui.openModal({
+      title: 'Add a habit to ' + category.name,
+      subtitle: target
+        ? 'Goes into “' + target.title + '”, week ' + week + '.'
+        : 'No challenge is running in this section, so it is saved as a daily routine.',
+      body:
+        '<div class="field"><label for="ah-name">Habit</label>' +
+          '<input class="input" id="ah-name" placeholder="Read 10 pages" autofocus maxlength="60"></div>' +
+        '<div class="field mt-3"><label for="ah-hours">Hours per time</label>' +
+          '<input class="input" id="ah-hours" type="number" min="0.1" step="0.1" value="1"></div>',
+      actions: [
+        { label: 'Cancel', kind: 'ghost' },
+        { label: 'Add habit', kind: 'primary', onClick: function (el) {
+          const habit = el.querySelector('#ah-name').value.trim();
+          if (!habit) { PH.ui.toast('Name the habit.', 'err'); return false; }
+          const hours = Number(el.querySelector('#ah-hours').value);
+          if (!(hours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
+          if (target) {
+            target.weekPlans = target.weekPlans || {};
+            target.weekPlans[week] = target.weekPlans[week] || [];
+            target.weekPlans[week].push({
+              id: U.uid('habit'), name: habit, hours: hours,
+              categoryId: category.id, section: category.section,
+            });
+          } else {
+            PH.state.routines = PH.state.routines || [];
+            PH.state.routines.push({
+              id: U.uid('routine'), name: habit, section: category.section,
+              categoryId: category.id, days: [0, 1, 2, 3, 4, 5, 6],
+              createdAt: new Date().toISOString(),
+            });
+          }
+          PH.store.commit();
+          PH.refresh();
+          PH.ui.toast(target ? 'Habit added to ' + target.title : 'Habit saved as a daily routine', 'ok');
+        } },
+      ],
+    });
   }
 
   /* ---------------------------- card: consistency --------------------------- */
@@ -203,7 +379,13 @@
                 const habits = Object.keys(challenge.weekPlans || {}).reduce(function (all, week) {
                   return all.concat((challenge.weekPlans[week] || []).filter(function (h) { return h.name.toLowerCase() === hobby.name.toLowerCase(); }));
                 }, []);
-                if (habits.length) score = Math.max(score, Math.round(PH.scoring.challengeStats(challenge, U.todayKey()).fraction * 100));
+                if (habits.length) {
+                  /* An excused habit is worth half a point, not a zero. */
+                  const stats = PH.scoring.challengeStats(challenge, U.todayKey());
+                  const scheduled = stats.scheduled || 0;
+                  const raw = scheduled ? ((stats.done || 0) + (stats.exemptCount || 0) * 0.5) / scheduled * 100 : 0;
+                  score = Math.max(score, Math.round(raw * 10) / 10);
+                }
               });
               return '<tr><td>' + U.escapeHTML(hobby.name) + '</td><td>' + score + '%</td></tr>';
             }).join('') + '</tbody></table>'
@@ -240,16 +422,21 @@
       '</div>' +
       (categories.length
         ? '<div class="cat-blocks">' + categories.map(function (category) {
-            const habits = PH.scoring.hobbyHabitTime(category.id);
+            const habits = hobbyHabitList(category.id);
             return '<div class="cat-block">' +
               '<div class="cat-block-head"><span class="swatch" style="background:' + (PH.store.SECTION_HEX[category.section] || category.color) + '"></span>' + U.escapeHTML(category.name) +
                 '<b>' + U.hours(PH.scoring.categoryTime(category.id)) + '</b>' +
                 '<button class="link-btn" data-edit-category="' + category.id + '" aria-label="Edit hobby">' + PH.icon('pencil', 'ico-sm') + '</button></div>' +
               (habits.length
                 ? habits.map(function (habit) {
-                    return '<div class="cat-hobby"><span>' + U.escapeHTML(habit.name) + '</span><b>' + U.hours(habit.seconds) + '</b></div>';
+                    const label = U.escapeHTML(habit.name);
+                    return '<div class="cat-hobby"><span>' + label + '</span>' +
+                      '<b>' + (habit.source === 'routine' ? 'routine' : U.hours(habit.seconds)) + '</b>' +
+                      '<button class="link-btn" data-edit-habit="' + label + '" aria-label="Edit ' + label + '">Edit</button>' +
+                      '<button class="link-btn danger" data-delete-habit="' + label + '" aria-label="Delete ' + label + '">Delete</button></div>';
                   }).join('')
                 : '<div class="cat-hobby"><span>No habits in this hobby yet</span><b>0 hrs</b></div>') +
+              '<button class="link-btn accent cat-habit-add" data-add-habit="' + category.id + '">' + PH.icon('plus', 'ico-sm') + '<span>Add habit</span></button>' +
             '</div>';
           }).join('') + '</div>'
         : '<p class="tiny muted mt-2">Create a hobby to group habits inside this section.</p>') +
@@ -431,6 +618,7 @@
     canvasHost.style.cssText = 'position:absolute;inset:0';
     scene.insertBefore(canvasHost, scene.querySelector('.scene-hint'));
     hologram = PH.hologram.create(canvasHost, {
+      body: PH.store.gender ? PH.store.gender() : 'male',
       onZone: function (section) { openZone(section, scene); },
     });
     const cards = {};
@@ -505,6 +693,21 @@
     });
     el.querySelectorAll('[data-edit-category]').forEach(function (btn) {
       btn.onclick = function () { editCategory(btn.dataset.editCategory); };
+    });
+    el.querySelectorAll('[data-rename-habit]').forEach(function (btn) {
+      btn.onclick = function () { renameHabit(btn.dataset.renameHabit); };
+    });
+    el.querySelectorAll('[data-remove-habit]').forEach(function (btn) {
+      btn.onclick = function () { removeHabit(btn.dataset.removeHabit); };
+    });
+    el.querySelectorAll('[data-edit-habit]').forEach(function (btn) {
+      btn.onclick = function () { editHabit(btn.dataset.editHabit); };
+    });
+    el.querySelectorAll('[data-delete-habit]').forEach(function (btn) {
+      btn.onclick = function () { removeHabit(btn.dataset.deleteHabit); };
+    });
+    el.querySelectorAll('[data-add-habit]').forEach(function (btn) {
+      btn.onclick = function () { addHabitToHobby(btn.dataset.addHabit); };
     });
   }
 

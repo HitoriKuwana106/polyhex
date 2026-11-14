@@ -53,9 +53,37 @@
   color-scheme: dark;
 }
 
+/* Light appearance — theme.js sets data-mode to light or dark; "system"
+   follows the OS. Only the neutral ramp changes, accents stay generated. */
+html[data-mode="light"] {
+  --bg: #f5f4f9;
+  --bg-2: #efedf5;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --card-2: #f7f6fb;
+  --raised: #ecebf3;
+  --line: #e3e0ea;
+  --line-2: #d4d0de;
+  --text: #17151f;
+  --soft: #3e3a4a;
+  --muted: #6b6577;
+  --muted-2: #8b8598;
+  color-scheme: light;
+  --shadow-card: 0 1px 2px rgba(16, 12, 28, .06);
+}
+/* The veil is tuned to the wallpaper's own tone (see theme.js), so a dark photo
+   stays visible in light mode instead of being washed out to near-white. */
+html[data-mode="light"] body.has-wallpaper[data-wallpaper-tone="dark"]::before {
+  background: linear-gradient(180deg, rgba(245, 244, 249, .3), rgba(245, 244, 249, .46));
+}
+html[data-mode="light"] body.has-wallpaper[data-wallpaper-tone="light"]::before {
+  background: linear-gradient(180deg, rgba(245, 244, 249, .8), rgba(245, 244, 249, .93));
+}
+
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 html { -webkit-text-size-adjust: 100%; overflow: hidden; }
+html[data-mode="light"] .topbar { background: rgba(255, 255, 255, .88); }
 
 body {
   margin: 0;
@@ -73,6 +101,15 @@ body.has-wallpaper::before {
   content: ""; position: fixed; inset: 0; z-index: -1;
   background: linear-gradient(180deg, rgba(8, 7, 12, .74), rgba(8, 7, 12, .9));
 }
+body.has-wallpaper[data-wallpaper-tone="dark"]::before {
+  background: linear-gradient(180deg, rgba(8, 7, 12, .18), rgba(8, 7, 12, .34));
+}
+body.has-wallpaper[data-wallpaper-tone="light"]::before {
+  background: linear-gradient(180deg, rgba(8, 7, 12, .72), rgba(8, 7, 12, .88));
+}
+/* The header lets the image through instead of banding across it. */
+body.has-wallpaper .topbar { background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(10px); }
+html[data-mode="light"] body.has-wallpaper .topbar { background: color-mix(in srgb, #ffffff 70%, transparent); }
 
 ::selection { background: var(--accent-tint); color: var(--text); }
 
@@ -118,13 +155,17 @@ img { max-width: 100%; display: block; }
 .strong { font-weight: 600; }
 .nowrap { white-space: nowrap; }
 
+/* One spacing scale for labels, hints, fields and page heads, so every page
+   breathes the same way instead of mixing 7/8/14/18px by hand. */
+:root { --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; }
+
 .page-title {
   display: flex; align-items: center; gap: 12px;
   font: 400 clamp(26px, 2.6vw, 34px)/1.1 var(--font-display);
   letter-spacing: -.01em;
 }
 .page-title .accent-word { color: var(--accent); font-style: italic; }
-.page-sub { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.page-sub { color: var(--muted); font-size: 13px; margin-top: var(--space-2); }
 
 .section-label {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -218,9 +259,9 @@ img { max-width: 100%; display: block; }
 .badge.orange { color: var(--streak); border-color: rgba(232, 147, 74, .35); background: rgba(232, 147, 74, .08); }
 
 /* ============================== forms ============================== */
-.field { display: grid; gap: 7px; margin-bottom: 14px; }
+.field { display: grid; gap: var(--space-2); margin-bottom: var(--space-4); }
 .field > label, .field-label { font-size: 12px; font-weight: 500; color: var(--soft); }
-.field .hint { font-size: 11px; color: var(--muted-2); line-height: 1.45; }
+.field .hint { font-size: 11px; color: var(--muted-2); line-height: 1.45; margin-top: 0; }
 .input, .select, .textarea {
   width: 100%; min-height: 38px; padding: 9px 11px;
   border: 1px solid var(--line-2); border-radius: var(--r-ctl);

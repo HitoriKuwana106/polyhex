@@ -26,7 +26,7 @@
   function defaultState(profile) {
     return {
       v: 2,
-      profile: { id: profile.id, name: profile.name, createdAt: profile.createdAt },
+      profile: { id: profile.id, name: profile.name, gender: profile.gender || 'male', createdAt: profile.createdAt },
       theme: { accent: null, wallpaper: null },
       quotes: { character: '', imageId: null, background: null, items: [] },
       quoteIndex: 0,
@@ -52,7 +52,12 @@
       notes: {
         index: [], tabs: [], openPath: null, view: 'graph',
         expanded: [], sidebarCollapsed: false, modules: Object.assign({}, DEFAULT_MODULES),
+        autoReveal: false, sort: 'name',
       },
+      /* Poly Notes holds spaces, and each space is its own vault folder on
+         disk. The list starts empty and is seeded with the default space. */
+      spaces: [],
+      activeSpaceId: null,
       settings: { shortcutEdit: false },
     };
   }
@@ -93,10 +98,11 @@
 
   store.sessionId = function () { return localStorage.getItem(SESSION_KEY) || ''; };
 
-  store.createProfile = function (name, avatarImageId) {
+  store.createProfile = function (name, avatarImageId, gender) {
     const profile = {
       id: U.uid('user'),
       name: String(name || '').trim() || 'You',
+      gender: gender === 'female' ? 'female' : 'male',
       createdAt: new Date().toISOString(),
       avatarImageId: avatarImageId || null,
     };
@@ -141,6 +147,11 @@
     store.commit();
   };
 
+  /* The body model the hologram draws. Anything but 'female' is the male mesh. */
+  store.gender = function () {
+    return (state.profile && state.profile.gender) === 'female' ? 'female' : 'male';
+  };
+
   /* -------------------------------- loading -------------------------------- */
   function mergeDefaults(base, saved) {
     if (!saved || typeof saved !== 'object') return base;
@@ -179,6 +190,7 @@
     }
     const merged = mergeDefaults(defaultState(profile), saved || {});
     merged.profile = Object.assign({}, profile, merged.profile || {});
+    if (merged.profile.gender !== 'female') merged.profile.gender = 'male';
     merged.v = 2;
     if (!merged.notes) merged.notes = defaultState(profile).notes;
     if (!merged.notes.modules) merged.notes.modules = Object.assign({}, DEFAULT_MODULES);

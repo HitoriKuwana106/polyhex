@@ -1,0 +1,23 @@
+name = "polyhex-push"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Every 15 minutes is enough for morning reminders; cron sends only what is due.
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[kv_namespaces]]
+binding = "PUSH_SUBS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+VAPID_SUBJECT = "mailto:you@example.com"
+# The site origin(s) allowed to call this Worker, comma separated. Set this to
+# your real site before deploying; "*" is only for local testing.
+ALLOWED_ORIGIN = "*"
+
+# Secrets (never in this file):
+#   npx wrangler secret put VAPID_PUBLIC_KEY --config cloudflare/wrangler.toml
+#   npx wrangler secret put VAPID_PRIVATE_KEY --config cloudflare/wrangler.toml
+# Generate a pair once:
+#   npx web-push generate-vapid-keys

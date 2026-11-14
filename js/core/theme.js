@@ -79,10 +79,53 @@
     return { accent: accent, ink: ink, adjusted: adjusted };
   }
 
+  /* ------------------------------ UI mode ------------------------------ */
+  const MODE_KEY = 'polyhex.theme.mode.v1';
+  let systemListener = null;
+
+  function preferredMode() {
+    try { return localStorage.getItem(MODE_KEY) || 'system'; }
+    catch (e) { return 'system'; }
+  }
+
+  function systemMode() {
+    try { return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; }
+    catch (e) { return 'dark'; }
+  }
+
+  /** mode is 'dark' | 'light' | 'system'; returns the mode actually painted. */
+  function applyMode(mode) {
+    const root = document.documentElement;
+    const value = ['dark', 'light', 'system'].indexOf(mode) === -1 ? 'system' : mode;
+    const resolved = value === 'system' ? systemMode() : value;
+    root.setAttribute('data-mode', resolved);
+    root.setAttribute('data-mode-pref', value);
+    try { localStorage.setItem(MODE_KEY, value); } catch (e) { /* private mode */ }
+    if (systemListener) { systemListener(); systemListener = null; }
+    if (value === 'system') {
+      try {
+        const media = window.matchMedia('(prefers-color-scheme: light)');
+        const listener = function () { root.setAttribute('data-mode', systemMode()); };
+        media.addEventListener('change', listener);
+        systemListener = function () { media.removeEventListener('change', listener); };
+      } catch (e) { /* older browsers keep the initial paint */ }
+    }
+    return resolved;
+  }
+
+  function applyFont(family) {
+    const root = document.documentElement;
+    if (!family) root.style.removeProperty('--font-ui');
+    else root.style.setProperty('--font-ui', '"' + String(family).replace(/"/g, '') + '", ' + "'Instrument Sans', 'Segoe UI', system-ui, sans-serif");
+  }
+
   function apply(accentHex, wallpaper) {
     const root = document.documentElement;
+    const painted = applyMode(preferredMode());
     const isMono = !accentHex;
-    const resolved = resolveInk(accentHex || MONO);
+    /* Monochrome uses the accent as text colour: near-white on dark, near-black
+       on light. Keeping #f2f0f6 in light mode painted white on white. */
+    const resolved = resolveInk(accentHex || (painted === 'light' ? '#17151f' : MONO));
     const accent = resolved.accent;
     const rgb = hexToRgb(accent);
     root.style.setProperty('--accent', accent);
@@ -97,15 +140,50 @@
     return { accent: accent, ink: resolved.ink, adjusted: resolved.adjusted, mono: isMono };
   }
 
+  /* How bright the wallpaper itself is. A dark photo behind light surfaces has
+     to keep a lighter veil, while a dark UI can keep it nearly clear — this is
+     what makes a dark wallpaper survive all three modes. */
+  function wallpaperBrightness(wallpaper) {
+    return new Promise(function (resolve) {
+      if (!wallpaper) return resolve(0.5);
+      if (wallpaper.kind === 'color' && wallpaper.value) return resolve(luminance(wallpaper.value));
+      if (wallpaper.kind === 'preset') return resolve(0.5);
+      if (wallpaper.kind !== 'image' || !wallpaper.value) return resolve(0.5);
+      const url = String(wallpaper.value).replace(/^url\(["']?/, '').replace(/["']?\)$/, '');
+      const img = new Image();
+      img.onload = function () {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 20; canvas.height = 20;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, 20, 20);
+          const data = ctx.getImageData(0, 0, 20, 20).data;
+          let sum = 0, count = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+            count += 1;
+          }
+          resolve(count ? sum / count : 0.5);
+        } catch (e) { resolve(0.5); }
+      };
+      img.onerror = function () { resolve(0.5); };
+      img.src = url;
+    });
+  }
+
   function applyWallpaper(wallpaper) {
     const body = document.body;
     body.classList.remove('has-wallpaper');
     body.style.backgroundImage = '';
     body.style.backgroundColor = '';
+    delete body.dataset.wallpaperTone;
     if (!wallpaper) return;
     if (wallpaper.kind === 'color' && wallpaper.value) {
       body.style.backgroundColor = wallpaper.value;
       body.classList.add('has-wallpaper');
+      wallpaperBrightness(wallpaper).then(function (brightness) {
+        body.dataset.wallpaperTone = brightness < 0.45 ? 'dark' : 'light';
+      });
       return;
     }
     body.classList.add('has-wallpaper');
@@ -120,6 +198,10 @@
       body.style.backgroundPosition = 'center';
       body.style.backgroundAttachment = 'fixed';
     }
+    wallpaperBrightness(wallpaper).then(function (brightness) {
+      if (!body.classList.contains('has-wallpaper')) return;
+      body.dataset.wallpaperTone = brightness < 0.45 ? 'dark' : 'light';
+    });
   }
 
   PH.theme = {
@@ -134,5 +216,9 @@
     resolveInk: resolveInk,
     apply: apply,
     applyWallpaper: applyWallpaper,
+    applyMode: applyMode,
+    preferredMode: preferredMode,
+    systemMode: systemMode,
+    applyFont: applyFont,
   };
 })();

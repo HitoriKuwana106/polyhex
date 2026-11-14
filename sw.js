@@ -1,6 +1,6 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v2';
+const VERSION = 'polyhex-v4';
 const CORE = [
   './',
   './index.html',
@@ -11,8 +11,10 @@ const CORE = [
   './js/core/format.js',
   './js/core/icons.js',
   './js/core/theme.js',
+  './js/core/config.js',
   './js/core/media.js',
   './js/core/storage.js',
+  './js/core/native.js',
   './js/core/state.js',
   './js/core/scoring.js',
   './js/core/ui.js',
@@ -27,6 +29,8 @@ const CORE = [
   './js/features/analysis.js',
   './js/features/cashflow.js',
   './js/features/settings.js',
+  './js/features/push.js',
+  './js/features/webpush.js',
   './js/main.js',
   './vendor/three.module.js',
   './vendor/three/examples/jsm/loaders/FBXLoader.js',
@@ -35,6 +39,7 @@ const CORE = [
   './vendor/three/examples/jsm/curves/NURBSCurve.js',
   './vendor/three/examples/jsm/curves/NURBSUtils.js',
   './assets/models/male body.fbx',
+  './assets/models/Female_Base.fbx',
   './assets/mark.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
@@ -57,6 +62,95 @@ self.addEventListener('activate', function (event) {
       })
       .then(function () { return self.clients.claim(); })
   );
+});
+
+/* -------------------------------- web push -------------------------------- */
+/* Cloudflare sends a JSON payload: { title, body, tag, url, icon }. */
+self.addEventListener('push', function (event) {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; }
+  catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'PolyHex', {
+      body: data.body || '',
+      tag: data.tag || 'polyhex',
+      icon: data.icon || './assets/icon-192.png',
+      badge: './assets/icon-192.png',
+      data: { url: data.url || './#/home' },
+      renotify: false,
+    })
+  );
+});
+
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || './#/home';
+  event.waitUntil((async function () {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      if ('focus' in client) {
+        try { client.postMessage({ type: 'polyhex-notification-click', url: target }); } catch (e) { /* old client */ }
+        return client.focus();
+      }
+    }
+    if (self.clients.openWindow) return self.clients.openWindow(target);
+    return undefined;
+  })());
+});
+
+/* ------------------------- background reminders --------------------------- */
+/* The app writes the next few days of reminders into this cache. Chrome or the
+   OS wakes the worker (periodic sync) and anything due is shown, even with no
+   tab open. Browsers decide the timing; this never runs on iOS Safari. */
+const REMINDER_CACHE = 'polyhex-reminders';
+const REMINDER_URL = '/schedule.json';
+
+async function runReminderSchedule() {
+  try {
+    const cache = await caches.open(REMINDER_CACHE);
+    const stored = await cache.match(REMINDER_URL);
+    if (!stored) return 0;
+    let list = [];
+    try { list = await stored.json(); } catch (e) { return 0; }
+    if (!Array.isArray(list)) return 0;
+    const now = Date.now();
+    const fresh = list.filter(function (item) { return new Date(item.at).getTime() > now - 2 * 3600 * 1000; });
+    const due = fresh.filter(function (item) { return new Date(item.at).getTime() <= now; });
+    await cache.put(REMINDER_URL, new Response(JSON.stringify(fresh), { headers: { 'content-type': 'application/json' } }));
+    await Promise.all(due.map(function (item) {
+      return self.registration.showNotification(item.title || 'PolyHex', {
+        body: item.body || '',
+        tag: item.tag || 'polyhex-background',
+        icon: './assets/icon-192.png',
+        badge: './assets/icon-192.png',
+        data: { url: item.url || './#/home' },
+      });
+    }));
+    return due.length;
+  } catch (e) { return 0; }
+}
+
+self.addEventListener('periodicsync', function (event) {
+  if (event.tag === 'polyhex-reminders') event.waitUntil(runReminderSchedule());
+});
+
+self.addEventListener('sync', function (event) {
+  if (event.tag === 'polyhex-reminders') event.waitUntil(runReminderSchedule());
+});
+
+self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'polyhex-run-reminders') event.waitUntil(runReminderSchedule());
+});
+
+/* The push service can rotate a subscription; the page re-subscribes and the
+   Worker gets the new endpoint on the next sync. */
+self.addEventListener('pushsubscriptionchange', function (event) {
+  event.waitUntil((async function () {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    windows.forEach(function (client) {
+      try { client.postMessage({ type: 'polyhex-push-resubscribe' }); } catch (e) { /* ignore */ }
+    });
+  })());
 });
 
 self.addEventListener('fetch', function (event) {

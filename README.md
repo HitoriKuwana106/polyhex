@@ -21,3 +21,22 @@ Open `index.html` through a local static web server. A secure origin (`localhost
 - Vercel does not sync data between users, browsers, or devices. Moving to a different domain creates a different browser storage origin. Users should keep their own exports/backups and avoid clearing browser site data before preserving anything important.
 - Serve the app over HTTPS in production. Test create/edit, refresh, offline behavior, and storage permissions on the deployed domain before relying on it.
 - The service worker caches the app shell for offline use. Browser storage limits and service-worker behavior vary by browser.
+
+## Body model (Male / Female)
+
+The welcome screen asks for a name and a body model, and the profile dialog can change it later. The choice only affects the 3D hologram on Analysis; every other page is identical.
+
+- Male body: `assets/models/male body.fbx`
+- Female body: `assets/models/Female_Base.fbx`
+
+Both meshes share the same shader, platform, camera and accent colour, so the theme applies to either. If the female file is renamed or missing, the hologram probes a few alternative names and then draws a generated female form instead of falling back to the male mesh.
+
+## Cloudflare push (background reminders)
+
+`cloudflare/` is a standalone Worker that sends encrypted Web Push notifications while the site is closed. See `cloudflare/README.md` for the full deploy steps.
+
+1. `cd cloudflare && npm install && npx wrangler kv namespace create PUSH_SUBS`, then put the returned id in `wrangler.toml`.
+2. Generate a VAPID key pair (`npx web-push generate-vapid-keys`) and run `npx wrangler secret put VAPID_PUBLIC_KEY` and `npx wrangler secret put VAPID_PRIVATE_KEY`.
+3. Deploy with `npx wrangler deploy`, then open PolyHex → Settings → Cloudflare push, paste the Worker URL and the public key, press Save, then Turn on push.
+
+The private key lives only as a Worker secret; nothing secret is stored in this folder. A cron trigger wakes the Worker every 15 minutes and sends any reminder that has come due.
