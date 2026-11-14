@@ -1270,13 +1270,18 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
    the drawer/overlay, so the two left buttons looked dead. */
 .notes-shell { position: relative; }
 @media (max-width: 760px) {
-  .notes-side { top: 0; left: 0; bottom: 0; z-index: 24; }
+  .notes-side { top: 0; left: 0; bottom: 0; z-index: 30; }
   .notes-topbar { z-index: 26; touch-action: manipulation; }
   .notes-topbar .icon-btn,
   .notes-topbar .notes-view-switch { position: relative; z-index: 27; touch-action: manipulation; }
   .notes-topbar .icon-btn { min-width: 34px; min-height: 34px; display: grid; place-items: center; }
   .notes-topbar .notes-view-switch button { min-height: 30px; }
-  .notes-shell.side-open .notes-topbar { z-index: 28; }
-  /* The drawer's own close button has to stay above the panel it closes. */
-  .notes-side-collapse { position: relative; z-index: 25; }
+  /* The pane-layout rail is desktop-only (it is display:none on phones), so
+     its toggle would be a dead button next to the explorer toggle. */
+  .notes-topbar [data-notes="toggle-rail"] { display: none; }
+  .notes-side-head { position: relative; z-index: 31; }
+  /* While the explorer is out, the toolbar would show as a strip of stray
+     icons to the right of the drawer. The drawer has its own header and X. */
+  .notes-shell.side-open .notes-topbar { visibility: hidden; }
+  .notes-shell.side-open .notes-side { box-shadow: 18px 0 40px rgba(15, 23, 42, .18); }
 }
