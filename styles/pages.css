@@ -1263,3 +1263,20 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .detail-title-card h1 { overflow-wrap: anywhere; }
   .rule-row .rtext { overflow-wrap: anywhere; }
 }
+
+/* ===================== notes toolbar on a phone ========================== */
+/* The explorer is an off-canvas drawer. Without a positioned shell it resolved
+   against the page instead of the notes pane, and the toolbar sat underneath
+   the drawer/overlay, so the two left buttons looked dead. */
+.notes-shell { position: relative; }
+@media (max-width: 760px) {
+  .notes-side { top: 0; left: 0; bottom: 0; z-index: 24; }
+  .notes-topbar { z-index: 26; touch-action: manipulation; }
+  .notes-topbar .icon-btn,
+  .notes-topbar .notes-view-switch { position: relative; z-index: 27; touch-action: manipulation; }
+  .notes-topbar .icon-btn { min-width: 34px; min-height: 34px; display: grid; place-items: center; }
+  .notes-topbar .notes-view-switch button { min-height: 30px; }
+  .notes-shell.side-open .notes-topbar { z-index: 28; }
+  /* The drawer's own close button has to stay above the panel it closes. */
+  .notes-side-collapse { position: relative; z-index: 25; }
+}

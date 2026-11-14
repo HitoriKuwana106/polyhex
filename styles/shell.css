@@ -114,8 +114,9 @@
   white-space: nowrap; transition: border-color .15s, background .15s;
 }
 .pill:hover { border-color: var(--accent-line); background: var(--accent-soft); }
-.pill .dot { width: 6px; height: 6px; }
+.pill .dot { width: 6px; height: 6px; flex: none; }
 .pill.none { color: var(--muted); }
+.pill-label { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .view {
   width: 100%; max-width: var(--maxw);
@@ -213,7 +214,10 @@ body.has-wallpaper .page-sub { margin-top: 8px; }
   .topbar { height: 58px; padding: 0 12px; gap: 6px; }
   .topbar .search { width: 36px; padding: 0; justify-content: center; border-color: var(--line); }
   .topbar .search input { display: none; }
-  .topbar-left .chip, .topbar-left .pill { font-size: 11px; height: 30px; padding: 0 9px; }
+  .topbar-left .chip, .topbar-left .pill { font-size: 11px; height: 30px; padding: 0 9px; min-width: 0; }
+  .topbar-left .pill { flex: 0 1 auto; }
+  .pill-label { max-width: 104px; }
+  .topbar-left { overflow: hidden; }
   .topbar-left .btn { padding: 0 9px; height: 30px; font-size: 11px; }
   .view { padding: 16px 12px calc(32px + env(safe-area-inset-bottom)); overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   .card-row, .home-row { grid-template-columns: 1fr; }

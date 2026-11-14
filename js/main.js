@@ -174,6 +174,23 @@
     return PH.store.activeChallenges().length;
   }
 
+  /* One running challenge shows its name; several show how many. */
+  function challengeLabel() {
+    const active = PH.store.activeChallenges();
+    if (!active.length) return 'No active challenges';
+    if (active.length === 1) return active[0].title;
+    return active.length + ' ongoing challenges';
+  }
+
+  function challengePill() {
+    const active = PH.store.activeChallenges();
+    const label = challengeLabel();
+    return '<button class="pill ' + (active.length ? '' : 'none') + '" data-top="pill" title="' + U.escapeHTML(label) + '">' +
+      '<span class="dot ' + (active.length ? 'green' : '') + '"></span>' +
+      '<span class="pill-label">' + U.escapeHTML(label) + '</span>' +
+    '</button>';
+  }
+
   function topbarHtml(route) {
     const showChallengeHeader = ['challenges', 'challenge', 'history'].indexOf(route.name) !== -1;
     const count = ongoingCount();
@@ -193,14 +210,12 @@
          there is no Home button on that page any more. */
       const onHistory = route.name === 'history';
       left += '<button class="btn outline sm" data-top="history">' + PH.icon(onHistory ? 'flag' : 'history', 'ico-sm') + '<span class="msg-mobile-hidden">' + (onHistory ? 'Challenges' : 'Challenge History') + '</span></button>';
-      left += '<button class="pill ' + (count ? '' : 'none') + '" data-top="pill" title="' + (count ? 'You have ' + count + ' active challenge' + (count === 1 ? '' : 's') + '.' : 'No active challenges. Start one.') + '">' +
-        '<span class="dot ' + (count ? 'green' : '') + '"></span>' +
-        (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges') +
-      '</button>';
+      left += challengePill();
     }
     if (route.name === 'calendar') {
-      left += '<span class="chip" data-live-clock>' + U.clockLabel(new Date()) + '</span>';
-      left += '<button class="pill ' + (count ? '' : 'none') + '" data-top="pill"><span class="dot ' + (count ? 'green' : '') + '"></span>' + (count ? count + ' Ongoing Challenge' + (count === 1 ? '' : 's') : 'No active challenges') + '</button>';
+      /* No clock here: the phone status bar already has the time, and the
+         pill needs the room to show which challenge is running. */
+      left += challengePill();
     }
     return '<div class="topbar-left">' + left + '</div>' +
       '<div class="topbar-right">' +
