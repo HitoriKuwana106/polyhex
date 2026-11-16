@@ -21,6 +21,10 @@
     }
     PH.state.spaces.forEach(function (space) {
       if (!space.folder) space.folder = spaceFolder(space.name);
+      /* With the nested layout the Poly Notes root is only a container. A space
+         still pointing at it would list every other space's folder as if it
+         were its own content. */
+      if (PH.state.spaceLayout === 'nested' && space.folder === VAULT) space.folder = spaceFolder(space.name);
     });
     if (!PH.state.activeSpaceId || !PH.state.spaces.some(function (space) { return space.id === PH.state.activeSpaceId; })) {
       PH.state.activeSpaceId = PH.state.spaces[0].id;
@@ -135,6 +139,13 @@
 
   /* --------------------------------- tree ---------------------------------- */
   async function loadTree() {
+    /* Another space's folder is never this space's content. With the nested
+       layout it cannot be inside this space at all, but a stored space that
+       still pointed at the vault root used to show the other spaces as
+       folders here, which read as a folder that does not exist. */
+    const self = vaultRoot();
+    const foreign = new Set(spacesList().map(function (space) { return space.folder; })
+      .filter(function (folder) { return folder && folder !== self; }));
     async function walk(path, depth) {
       let entries = [];
       try { entries = await PH.storage.readDir(path); }
@@ -145,6 +156,7 @@
            per-space image folder must never show up as user folders. */
         if (!entry.name || entry.name.charAt(0) === '.' || entry.name.toLowerCase() === 'assets') continue;
         const childPath = path + '/' + entry.name;
+        if (foreign.has(childPath)) continue;
         if (entry.kind === 'directory') {
           node.children.push(depth < 4 ? await walk(childPath, depth + 1) : { name: entry.name, path: childPath, kind: 'directory', children: [] });
         } else if (/\.md$/i.test(entry.name)) {
@@ -318,7 +330,7 @@
           '</div>' +
         '</div>' + rootDropHtml;
       const noteBtn = explorer.querySelector('[data-space-note]');
-      if (noteBtn) noteBtn.onclick = openDraft;
+      if (noteBtn) noteBtn.onclick = newNote;
       const spaceBtn = explorer.querySelector('[data-space-create]');
       if (spaceBtn) spaceBtn.onclick = createSpace;
     } else {
@@ -691,7 +703,8 @@
     el.querySelectorAll('[data-notes]').forEach(function (btn) {
       const action = btn.dataset.notes;
       btn.onclick = function () {
-        if (action === 'new-note' || action === 'capture') return openDraft();
+        if (action === 'new-note') return newNote();
+        if (action === 'capture') return openDraft();
         if (action === 'new-category') return createCategory();
         if (action === 'new-folder') return createFolder();
         if (action === 'space') return openSpaces();
@@ -792,7 +805,7 @@
         '</div>' +
       '</div></div>';
     const noteBtn = canvas.querySelector('[data-empty-note]');
-    if (noteBtn) noteBtn.onclick = openDraft;
+    if (noteBtn) noteBtn.onclick = newNote;
     const categoryBtn = canvas.querySelector('[data-empty-category]');
     if (categoryBtn) categoryBtn.onclick = createCategory;
     const graphBtn = canvas.querySelector('[data-empty-graph]');
@@ -1178,6 +1191,35 @@
     });
   }
 
+  /* “New note” writes a real file right away. The space already answers the
+     only question the routing modal asked, so it is saved in the space root
+     and opened for typing. */
+  async function newNote() {
+    if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
+    const base = vaultRoot();
+    const title = 'Untitled note';
+    let path = base + '/' + U.safeFileName(title) + '.md';
+    let counter = 2;
+    try {
+      while (await PH.storage.exists(path)) {
+        path = base + '/' + U.safeFileName(title) + ' (' + counter + ').md';
+        counter += 1;
+      }
+      const now = new Date().toISOString();
+      await PH.storage.writeFile(path, PH.editor.compose({ title: title, created: now, updated: now }, '', true));
+    } catch (error) {
+      PH.ui.toast('Could not create the note: ' + error.message, 'err');
+      return;
+    }
+    PH.store.addInteraction(1);
+    await loadTree();
+    ensureExpanded(path);
+    renderExplorer();
+    await openNote(path);
+    const titleInput = document.querySelector('#note-title');
+    if (titleInput) { titleInput.focus(); titleInput.select(); }
+  }
+
   function routeDraft(title, markdown, categories) {
     if (!title) { PH.ui.toast('Give the note a title before routing it.', 'err'); return; }
     const modal = PH.ui.openModal({
@@ -1298,11 +1340,16 @@
       subtitle: 'Each space is its own folder inside Poly Notes. Switching changes the notes, folders and graph.',
       body: '<div class="space-list">' + list.map(function (space) {
         const current = space.id === PH.state.activeSpaceId;
-        return '<button class="space-row' + (current ? ' on' : '') + '" data-pick-space="' + space.id + '">' +
-          PH.icon('folder', 'ico-sm') +
-          '<span class="grow">' + U.escapeHTML(space.name) + '</span>' +
-          (current ? '<span class="badge">Current</span>' : '') +
-        '</button>';
+        return '<div class="space-row-wrap">' +
+          '<button class="space-row' + (current ? ' on' : '') + '" data-pick-space="' + space.id + '">' +
+            PH.icon('folder', 'ico-sm') +
+            '<span class="grow">' + U.escapeHTML(space.name) + '</span>' +
+            (current ? '<span class="badge">Current</span>' : '') +
+          '</button>' +
+          (list.length > 1
+            ? '<button class="icon-btn space-del" data-del-space="' + space.id + '" title="Delete space" aria-label="Delete space ' + U.escapeHTML(space.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>'
+            : '') +
+        '</div>';
       }).join('') + '</div>' +
         '<button class="btn outline sm mt-3" data-new-space>' + PH.icon('plus', 'ico-sm') + 'New space</button>',
       actions: [{ label: 'Close', kind: 'ghost' }],
@@ -1313,11 +1360,64 @@
             await switchSpace(btn.dataset.pickSpace);
           };
         });
+        el.querySelectorAll('[data-del-space]').forEach(function (btn) {
+          btn.onclick = function () { deleteSpace(btn.dataset.delSpace); };
+        });
         el.querySelector('[data-new-space]').onclick = function () {
           PH.ui.closeAllModals();
           createSpace();
         };
       },
+    });
+  }
+
+  /* State that pointed into a deleted space has to go with it, or the next
+     render tries to open a note that is no longer there. */
+  function cleanSpaceState(folder) {
+    const inside = function (path) { return !!path && (path === folder || path.indexOf(folder + '/') === 0); };
+    const ns = notesState();
+    ns.tabs = (ns.tabs || []).filter(function (path) { return !inside(path); });
+    ns.expanded = expandedList().filter(function (path) { return !inside(path); });
+    ns.index = (ns.index || []).filter(function (entry) { return !inside(entry.path); });
+    if (inside(ns.openPath)) ns.openPath = null;
+    moduleState.history = (moduleState.history || []).filter(function (path) { return !inside(path); });
+  }
+
+  /* Deleting a space deletes its folder and everything in it. The last space
+     stays, because the vault needs somewhere to open. */
+  async function deleteSpace(id) {
+    const list = spacesList();
+    const space = list.find(function (item) { return item.id === id; });
+    if (!space) return;
+    if (list.length <= 1) { PH.ui.toast('Keep at least one space. Delete is for the extras.', 'err'); return; }
+    let notes = 0;
+    if (space.id === PH.state.activeSpaceId && moduleState.tree) {
+      try { notes = countTree(moduleState.tree).files; } catch (error) { notes = 0; }
+    }
+    PH.ui.openModal({
+      title: 'Delete “' + space.name + '”?',
+      subtitle: 'This deletes the folder ' + space.folder + ' from Poly Notes.',
+      body: '<p class="modal-note">' +
+        (notes ? notes + ' note' + (notes === 1 ? '' : 's') + ' and everything else in this space ' : 'Everything in this space ') +
+        'is deleted with it. This cannot be undone.</p>',
+      actions: [
+        { label: 'Cancel', kind: 'ghost' },
+        { label: 'Delete space', kind: 'danger', onClick: async function () {
+          try { await PH.storage.remove(space.folder); }
+          catch (error) { PH.ui.toast('Could not delete the folder: ' + error.message, 'err'); return false; }
+          PH.state.spaces = spacesList().filter(function (item) { return item.id !== id; });
+          cleanSpaceState(space.folder);
+          PH.ui.closeAllModals();
+          if (PH.state.activeSpaceId === id) {
+            PH.state.activeSpaceId = '';
+            await switchSpace(PH.state.spaces[0].id);
+          } else {
+            PH.store.saveNow();
+            renderExplorer();
+          }
+          PH.ui.toast('Space “' + space.name + '” deleted.', 'ok');
+        } },
+      ],
     });
   }
 
@@ -1481,7 +1581,7 @@
           '</div>' +
         '</div></div>';
       const noteBtn = canvas.querySelector('[data-empty-note]');
-      if (noteBtn) noteBtn.onclick = openDraft;
+      if (noteBtn) noteBtn.onclick = newNote;
       const categoryBtn = canvas.querySelector('[data-empty-category]');
       if (categoryBtn) categoryBtn.onclick = createCategory;
       return;
@@ -2265,6 +2365,7 @@
 
   PH.pages.notes = {
     render: render,
+    newNote: newNote,
     openDraft: openDraft,
     openNote: openNote,
     loadTree: loadTree,

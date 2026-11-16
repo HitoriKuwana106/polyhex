@@ -585,6 +585,12 @@
 }
 .space-row:hover { background: var(--accent-soft); color: var(--text); }
 .space-row.on { border-color: var(--accent-line); background: var(--accent-tint); color: var(--text); }
+/* Every space keeps its own delete control, so picking and removing a space
+   can never be the same stray tap. */
+.space-row-wrap { display: flex; align-items: center; gap: 4px; }
+.space-row-wrap .space-row { flex: 1; min-width: 0; }
+.space-row-wrap .space-del { flex: none; width: 28px; height: 28px; color: var(--muted-2); }
+.space-row-wrap .space-del:hover { color: var(--danger); background: var(--accent-soft); }
 
 .notes-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .notes-topbar { position: relative; z-index: 4; display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; background: var(--bg); }
