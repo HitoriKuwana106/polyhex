@@ -916,7 +916,7 @@
   .cal-grid-head div { font-size: 8px; }
   .day-modal-grid { grid-template-columns: 1fr; }
   .analysis-block { grid-template-columns: 1fr; }
-  .notes-shell, .notes-shell.collapsed { grid-template-columns: 1fr; height: calc(100vh - var(--topbar-h)); }
+  .notes-shell, .notes-shell.collapsed { grid-template-columns: 1fr; height: calc(100dvh - 60px - env(safe-area-inset-bottom)); }
   .notes-side { position: absolute; z-index: 20; height: 100%; width: 84%; max-width: 300px; transform: translateX(-102%); transition: transform .2s; box-shadow: 20px 0 50px rgba(0, 0, 0, .4); }
   .notes-shell.side-open .notes-side { transform: none; }
   .notes-side-collapse { display: none; }
@@ -1083,7 +1083,7 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .notes-shell.collapsed .notes-side { display: none; }
 }
 @media (max-width: 760px) {
-  .view.flush .notes-shell { height: calc(100vh - 0px); }
+  .view.flush .notes-shell { height: calc(100dvh - 60px - env(safe-area-inset-bottom)); }
   .an-card .chart { max-height: 200px; }
   .quote-hero.quote-empty { padding: 20px; gap: 16px; }
   .analysis-head h1 { font-size: 26px; }
@@ -1308,4 +1308,17 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .graph-bar .graph-count { font-size: 9.5px; padding: 0 4px; }
   .graph-bar .icon-btn { width: 30px; height: 30px; }
   .graph-bar .graph-fit { height: 30px; }
+}
+
+/* Phone drawer: the space switcher used to sit at the very bottom of the
+   explorer, underneath the bottom nav and off screen, so the space could not
+   be changed at all. It now sits right under the drawer header. */
+@media (max-width: 760px) {
+  .notes-side { padding-bottom: env(safe-area-inset-bottom); }
+  .notes-side-head { order: 0; }
+  .notes-vault { order: 1; border-top: 0; border-bottom: 1px solid var(--line); }
+  .notes-vault .notes-space-btn { flex: 1; }
+  .explorer { order: 2; }
+  .notes-toolbar { order: 3; }
+  .notes-vault { padding: 7px 10px; }
 }

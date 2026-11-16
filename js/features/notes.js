@@ -6,7 +6,10 @@
   PH.pages = PH.pages || {};
 
   const VAULT = 'Poly Notes';
-  const SPACES_ROOT = 'Spaces';
+  const LEGACY_SPACES_ROOT = 'Spaces';
+  /* Every space is one folder directly inside Poly Notes, so that folder holds
+     the spaces the user made and nothing else. */
+  function spaceFolder(name) { return VAULT + '/' + (U.safeFileName(name) || 'Space'); }
 
   /* Poly Notes owns spaces, and every space is its own vault folder. The first
      space keeps the original 'Poly Notes' folder so notes already on disk are
@@ -14,10 +17,10 @@
   function spacesList() {
     if (!Array.isArray(PH.state.spaces)) PH.state.spaces = [];
     if (!PH.state.spaces.length) {
-      PH.state.spaces.push({ id: 'space_default', name: VAULT, folder: VAULT });
+      PH.state.spaces.push({ id: 'space_default', name: 'Main', folder: spaceFolder('Main') });
     }
     PH.state.spaces.forEach(function (space) {
-      if (!space.folder) space.folder = SPACES_ROOT + '/' + U.safeFileName(space.name);
+      if (!space.folder) space.folder = spaceFolder(space.name);
     });
     if (!PH.state.activeSpaceId || !PH.state.spaces.some(function (space) { return space.id === PH.state.activeSpaceId; })) {
       PH.state.activeSpaceId = PH.state.spaces[0].id;
@@ -33,11 +36,88 @@
   /* Every note path is built from this root, so switching space switches the
      whole vault: tree, index, graph and every write. */
   function vaultRoot() { return activeSpace().folder; }
+
+  /* ---------------------------- spaces on disk ----------------------------- */
+  /* Older builds put the first space at the Poly Notes root and every later
+     space in a sibling "Spaces" folder, so Poly Notes was a mixture of notes,
+     an assets folder and spaces. This moves each space to its own folder
+     inside Poly Notes once, copying before deleting and never overwriting an
+     existing folder. */
+  async function migrateSpacesToNested() {
+    if (!PH.storage.state().ready) return;
+    const list = spacesList();
+
+    let legacy = [];
+    try { legacy = await PH.storage.readDir(LEGACY_SPACES_ROOT); }
+    catch (error) { legacy = []; }
+    for (const entry of legacy) {
+      if (entry.kind !== 'directory') continue;
+      const from = LEGACY_SPACES_ROOT + '/' + entry.name;
+      const space = list.find(function (s) { return s.folder === from; });
+      const dest = VAULT + '/' + (space ? U.safeFileName(space.name) : entry.name);
+      try {
+        if (await PH.storage.exists(dest)) {
+          if (space) space.folder = dest;
+          continue;
+        }
+        const moved = await PH.storage.movePath(from, VAULT);
+        if (space) space.folder = moved.to;
+      } catch (error) { console.error('Poly Notes: could not move space folder', from, error); }
+    }
+    if (legacy.length) {
+      try { await PH.storage.remove(LEGACY_SPACES_ROOT); }
+      catch (error) { /* still holds something; leave it alone */ }
+    }
+
+    /* The original space lived at the Poly Notes root itself. Everything still
+       sitting there belongs to it, so it moves down one level. */
+    const first = list[0];
+    if (first && first.folder === VAULT) {
+      const nested = spaceFolder(first.name);
+      try { await PH.storage.mkdir(nested); }
+      catch (error) { /* already there */ }
+      const keep = new Set(list.map(function (s) { return s.folder; }));
+      let entries = [];
+      try { entries = await PH.storage.readDir(VAULT); } catch (error) { entries = []; }
+      for (const entry of entries) {
+        const child = VAULT + '/' + entry.name;
+        if (child === nested || keep.has(child)) continue;
+        try { await PH.storage.movePath(child, nested); }
+        catch (error) { console.error('Poly Notes: could not move vault entry', child, error); }
+      }
+      first.folder = nested;
+    }
+
+    /* A space folder has to exist before it can be read, and an empty folder
+       needs a file inside it to exist on the private fallback store. */
+    for (const space of list) {
+      try {
+        await PH.storage.mkdir(space.folder);
+        await PH.storage.writeFile(space.folder + '/.keep', '');
+      } catch (error) { /* a space with no folder still opens empty */ }
+    }
+
+    PH.state.spaceLayout = 'nested';
+    PH.store.saveNow();
+  }
+
+  async function ensureSpacesLayout() {
+    if (moduleState.layoutReady) return;
+    if (PH.state.spaceLayout === 'nested') { moduleState.layoutReady = true; return; }
+    if (!PH.storage.state().ready) return;
+    moduleState.layoutReady = true;
+    try { await migrateSpacesToNested(); }
+    catch (error) {
+      console.error('Poly Notes: spaces setup failed', error);
+      moduleState.error = 'Spaces could not be prepared: ' + error.message;
+    }
+  }
   const moduleState = {
     tree: null,
     counts: { files: 0, folders: 0 },
     loaded: false,
     loading: false,
+    layoutReady: false,
     error: '',
     saveIndicator: '',
     saveTimer: null,
@@ -61,6 +141,9 @@
       catch (e) { if (depth === 0) throw e; entries = []; }
       const node = { name: path.split('/').pop(), path: path, kind: 'directory', children: [] };
       for (const entry of entries) {
+        /* App scaffolding is not content: hidden files (.nomedia, .keep) and the
+           per-space image folder must never show up as user folders. */
+        if (!entry.name || entry.name.charAt(0) === '.' || entry.name.toLowerCase() === 'assets') continue;
         const childPath = path + '/' + entry.name;
         if (entry.kind === 'directory') {
           node.children.push(depth < 4 ? await walk(childPath, depth + 1) : { name: entry.name, path: childPath, kind: 'directory', children: [] });
@@ -222,10 +305,22 @@
     /* A permanent, quiet row at the foot of the tree: drop anything on it to
        move it back to the top of the vault. */
     const rootDropHtml = '<div class="tree-root-drop" id="tree-root-drop">' +
-      PH.icon('folder', 'ico-sm') + '<span>Move to vault root</span></div>';
-    if (!root) { explorer.innerHTML = draftHtml + '<div class="empty" style="padding:20px 8px">' + PH.icon('folder') + '<span class="small">Loading vault…</span></div>'; return; }
+      PH.icon('folder', 'ico-sm') + '<span>Move to space root</span></div>';
+    if (!root) { explorer.innerHTML = draftHtml + '<div class="empty" style="padding:20px 8px">' + PH.icon('folder') + '<span class="small">Loading this space…</span></div>'; return; }
     if (!root.children.length) {
-      explorer.innerHTML = draftHtml + '<div class="empty" style="padding:22px 8px">' + PH.icon('note') + '<strong>Empty vault</strong><p>Create the first category, then a note. Everything stays in your folder as Markdown.</p></div>' + rootDropHtml;
+      explorer.innerHTML = draftHtml +
+        '<div class="empty" style="padding:22px 8px">' + PH.icon('folder') +
+          '<strong>Empty space</strong>' +
+          '<p>Only what you add inside “' + U.escapeHTML(activeSpace().name) + '” appears here. Each space keeps its own notes and graph.</p>' +
+          '<div class="flex" style="gap:6px;justify-content:center;margin-top:10px">' +
+            '<button class="btn primary sm" data-space-note>New note</button>' +
+            '<button class="btn outline sm" data-space-create>Create space</button>' +
+          '</div>' +
+        '</div>' + rootDropHtml;
+      const noteBtn = explorer.querySelector('[data-space-note]');
+      if (noteBtn) noteBtn.onclick = openDraft;
+      const spaceBtn = explorer.querySelector('[data-space-create]');
+      if (spaceBtn) spaceBtn.onclick = createSpace;
     } else {
       explorer.innerHTML = draftHtml + treeHtml(root, 0) + rootDropHtml;
     }
@@ -303,7 +398,7 @@
   }
 
   function dropLabel(dest) {
-    if (!dest || dest === vaultRoot()) return 'the vault root';
+    if (!dest || dest === vaultRoot()) return 'the space root';
     return '“' + dest.split('/').pop() + '”';
   }
 
@@ -680,15 +775,26 @@
   function emptyCanvas() {
     const canvas = document.getElementById('notes-canvas');
     if (!canvas) return;
+    /* A brand-new space has no notes yet. It used to say “Create space” here,
+       which sent the user straight back into creating another one instead of
+       into the space they had just made. */
+    const blank = !moduleState.tree || !(moduleState.tree.children || []).length;
     canvas.innerHTML = '<div class="notes-graph-empty" style="height:100%;display:grid;place-items:center">' +
-      '<div class="empty" style="max-width:420px">' + PH.icon('note') +
-        '<strong>Nothing open</strong>' +
-        '<p>Pick a note in the explorer, open the graph, or capture a thought with Draft Mode.</p>' +
-        '<div class="flex" style="gap:8px"><button class="btn primary sm" data-empty-space>Create space</button>' +
-        '<button class="btn outline sm" data-empty-graph>Graph view</button></div>' +
+      '<div class="empty" style="max-width:440px">' + PH.icon(blank ? 'folder' : 'note') +
+        '<strong>' + (blank ? 'This space is empty' : 'Nothing open') + '</strong>' +
+        '<p>' + (blank
+          ? 'You are in “' + U.escapeHTML(activeSpace().name) + '”. Add a note or a category — everything you add stays inside this space.'
+          : 'Pick a note in the explorer, open the graph, or capture a thought with Draft Mode.') + '</p>' +
+        '<div class="flex" style="gap:8px;flex-wrap:wrap;justify-content:center">' +
+          '<button class="btn primary sm" data-empty-note>New note</button>' +
+          '<button class="btn outline sm" data-empty-category>New category</button>' +
+          (blank ? '' : '<button class="btn outline sm" data-empty-graph>Graph view</button>') +
+        '</div>' +
       '</div></div>';
-    const newBtn = canvas.querySelector('[data-empty-space]');
-    if (newBtn) newBtn.onclick = createSpace;
+    const noteBtn = canvas.querySelector('[data-empty-note]');
+    if (noteBtn) noteBtn.onclick = openDraft;
+    const categoryBtn = canvas.querySelector('[data-empty-category]');
+    if (categoryBtn) categoryBtn.onclick = createCategory;
     const graphBtn = canvas.querySelector('[data-empty-graph]');
     if (graphBtn) graphBtn.onclick = function () { notesState().view = 'graph'; PH.store.saveNow(); refreshCanvas(); };
   }
@@ -773,7 +879,15 @@
 
     const coverImg = canvas.querySelector('#note-cover img');
     if (parsed.meta.cover && coverImg) {
-      PH.storage.fileURL(parsed.meta.cover).then(function (url) { if (url) coverImg.src = url; });
+      const coverPath = parsed.meta.cover;
+      PH.storage.fileURL(coverPath).then(function (url) {
+        if (url) { coverImg.src = url; return; }
+        /* Covers saved by older builds point at Poly Notes/assets; the folder
+           moved into the space, so look for the same file there. */
+        const fileName = String(coverPath).split('/').pop();
+        if (!fileName) return;
+        PH.storage.fileURL(vaultRoot() + '/assets/' + fileName).then(function (url2) { if (url2) coverImg.src = url2; });
+      });
     }
     canvas.querySelector('[data-add-cover]').onclick = async function () {
       const files = await PH.ui.pickFiles('image/*');
@@ -782,6 +896,7 @@
       const assetPath = vaultRoot() + '/assets/cover-' + U.slugify(title) + '-' + Date.now() + '.jpg';
       try {
         await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl));
+        await PH.storage.writeFile(vaultRoot() + '/assets/.nomedia', '');
       } catch (e) { /* keep the account copy */ }
       parsed.meta.cover = assetPath;
       if (coverImg) coverImg.src = media.dataUrl;
@@ -797,7 +912,10 @@
           if (!files.length) return;
           const media = await PH.media.put(files[0]);
           const assetPath = vaultRoot() + '/assets/' + U.safeFileName(media.name || 'image') + '-' + Date.now() + '.jpg';
-          try { await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl)); } catch (e) { /* ignore */ }
+          try {
+            await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl));
+            await PH.storage.writeFile(vaultRoot() + '/assets/.nomedia', '');
+          } catch (e) { /* ignore */ }
           controller.insertHtml('<img alt="' + U.escapeHTML(media.name || 'image') + '" src="' + media.dataUrl + '" data-src="' + assetPath + '">');
         } else if (kind === 'link') {
           const url = await PH.ui.promptModal({ title: 'Add a link', label: 'URL', placeholder: 'https://example.com', confirmLabel: 'Insert link' });
@@ -1124,19 +1242,25 @@
      space you were just in. */
   async function createSpace() {
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
+    await ensureSpacesLayout();
     const name = await PH.ui.promptModal({ title: 'New space', label: 'Space name', placeholder: 'Research, Work, Journal…', confirmLabel: 'Create space' });
     if (!name) return;
     const clean = name.trim();
     if (!clean) return;
-    const slug = U.safeFileName(clean);
-    const existing = spacesList().find(function (space) { return space.folder === SPACES_ROOT + '/' + slug; });
+    const folder = spaceFolder(clean);
+    const existing = spacesList().find(function (space) {
+      return space.folder === folder || space.name.toLowerCase() === clean.toLowerCase();
+    });
     if (existing) { await switchSpace(existing.id); return; }
     try {
-      await PH.storage.writeFile(SPACES_ROOT + '/' + slug + '/.keep', '');
-      const space = { id: U.uid('space'), name: clean, folder: SPACES_ROOT + '/' + slug };
+      /* The folder is created before the space is registered, so a failed write
+         can never leave a space in the list that points at nothing. */
+      await PH.storage.mkdir(folder);
+      await PH.storage.writeFile(folder + '/.keep', '');
+      const space = { id: U.uid('space'), name: clean, folder: folder };
       spacesList().push(space);
       await switchSpace(space.id);
-      PH.ui.toast('Space “' + clean + '” created with its own vault', 'ok');
+      PH.ui.toast('Space “' + clean + '” is ready. Everything you add stays inside it.', 'ok');
     } catch (error) { PH.ui.toast('Could not create the space: ' + error.message, 'err'); }
   }
 
@@ -1150,20 +1274,28 @@
     notesState().index = [];
     moduleState.tree = null;
     moduleState.loaded = false;
+    moduleState.error = '';
     PH.store.saveNow();
     await loadTree();
+    syncViewSwitch();
     renderExplorer();
     if (notesState().view === 'graph') renderGraph();
     else emptyCanvas();
     const vname = document.getElementById('vault-name');
     if (vname) vname.textContent = activeSpace().name;
+    /* On a phone the drawer covered the space that had just been opened, so
+       creating or picking a space looked like nothing happened. */
+    if (window.innerWidth <= 760) {
+      const shell = document.getElementById('notes-shell');
+      if (shell) shell.classList.remove('side-open');
+    }
   }
 
   function openSpaces() {
     const list = spacesList();
     PH.ui.openModal({
       title: 'Spaces',
-      subtitle: 'Every space is its own vault. Switching changes the notes, folders and graph.',
+      subtitle: 'Each space is its own folder inside Poly Notes. Switching changes the notes, folders and graph.',
       body: '<div class="space-list">' + list.map(function (space) {
         const current = space.id === PH.state.activeSpaceId;
         return '<button class="space-row' + (current ? ' on' : '') + '" data-pick-space="' + space.id + '">' +
@@ -1340,13 +1472,18 @@
     const graph = buildGraph();
     if (!graph.nodes.length) {
       canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center">' +
-        '<div class="empty" style="max-width:400px">' + PH.icon('grid') +
-          '<strong>Your brain is empty</strong>' +
-          '<p>Create a space first — every space is its own vault, and its notes fill this graph as you write them.</p>' +
-          '<button class="btn primary sm mt-2" data-empty-space>Create space</button>' +
+        '<div class="empty" style="max-width:420px">' + PH.icon('grid') +
+          '<strong>This space is empty</strong>' +
+          '<p>Notes and folders in “' + U.escapeHTML(activeSpace().name) + '” fill this graph. Create a note or a category and it appears here.</p>' +
+          '<div class="flex" style="gap:8px;justify-content:center;margin-top:10px">' +
+            '<button class="btn primary sm" data-empty-note>New note</button>' +
+            '<button class="btn outline sm" data-empty-category>New category</button>' +
+          '</div>' +
         '</div></div>';
-      const btn = canvas.querySelector('[data-empty-space]');
-      if (btn) btn.onclick = createSpace;
+      const noteBtn = canvas.querySelector('[data-empty-note]');
+      if (noteBtn) noteBtn.onclick = openDraft;
+      const categoryBtn = canvas.querySelector('[data-empty-category]');
+      if (categoryBtn) categoryBtn.onclick = createCategory;
       return;
     }
 
@@ -1922,7 +2059,7 @@
         '<button class="pop-row" data-menu="daily" style="width:100%"><span>Open today’s journal</span></button>' +
         '<button class="pop-row" data-menu="settings" style="width:100%"><span>Settings</span></button>' +
         '<button class="pop-row" data-menu="category" style="width:100%"><span>New category</span></button>' +
-        '<button class="pop-row" data-menu="space" style="width:100%"><span>New space (vault)</span></button>',
+        '<button class="pop-row" data-menu="space" style="width:100%"><span>New space</span></button>',
       onMount: function (pop) {
         pop.querySelectorAll('[data-menu]').forEach(function (btn) {
           btn.onclick = function () {
@@ -2078,6 +2215,18 @@
     }
 
     if (notesState().view === 'graph' && notesState().modules.graph === false) notesState().view = 'note';
+    /* One-time disk layout: every space gets its own folder inside Poly Notes. */
+    await ensureSpacesLayout();
+    if (moduleState.error) {
+      el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr"><div class="notes-main"><div class="notes-canvas">' +
+        '<div class="empty" style="height:100%;place-content:center">' + PH.icon('warning') +
+          '<strong>Spaces could not be prepared</strong><p>' + U.escapeHTML(moduleState.error) + '</p>' +
+          '<button class="btn primary sm mt-3" data-retry-spaces>Try again</button></div></div></div></div>';
+      PH.hydrateIcons(el);
+      const retry = el.querySelector('[data-retry-spaces]');
+      if (retry) retry.onclick = function () { moduleState.error = ''; moduleState.layoutReady = false; PH.refresh(); };
+      return;
+    }
     el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';    PH.hydrateIcons(el);
     bindShell(el);
     renderExplorer();

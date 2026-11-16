@@ -8,7 +8,10 @@
   const ROOT_DIRS = ['Poly Notes', 'Journals', 'Challenge History', 'Media', 'Backups'];
   /* Every folder that holds captures gets a .nomedia guard so Android's gallery
      and media scanner ignore the user's images. */
-  const ASSET_DIRS = ['Media', 'Journals/assets', 'Poly Notes/assets'];
+  /* Poly Notes holds one folder per space, so a vault-level assets folder is
+     created inside the space that needs one instead of in the vault root. */
+  const ASSET_DIRS = ['Media', 'Journals/assets'];
+  const LEGACY_VAULT_ASSETS = 'Poly Notes/assets';
   const KIND_KEY = 'polyhex.storageKind.v1';
   const KV_DB = 'polyhex-kv';
   const KV_STORE = 'kv';
@@ -243,6 +246,8 @@ LABEL: '',
     if (state.kind === 'local') return;
     const root = await rootHandle();
     for (const dir of ROOT_DIRS) await root.getDirectoryHandle(dir, { create: true });
+    /* Existing vaults may still hold the legacy folder; keep its guard. */
+    if (ASSET_DIRS.indexOf(LEGACY_VAULT_ASSETS) === -1 && await stat(LEGACY_VAULT_ASSETS)) ASSET_DIRS.push(LEGACY_VAULT_ASSETS);
     for (const dir of ASSET_DIRS) {
       await dirAt(root, dir, true);
       try {
