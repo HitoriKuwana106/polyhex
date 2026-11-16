@@ -1285,3 +1285,27 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .notes-shell.side-open .notes-topbar { visibility: hidden; }
   .notes-shell.side-open .notes-side { box-shadow: 18px 0 40px rgba(15, 23, 42, .18); }
 }
+
+/* Graph controls: always visible, never in the way of a drag. */
+.graph-bar {
+  position: absolute; top: 12px; left: 12px; z-index: 6;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 6px; border: 1px solid var(--line-2); border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+  backdrop-filter: blur(8px);
+  font: 500 10.5px var(--font-mono); color: var(--muted); letter-spacing: .02em;
+}
+.graph-bar .graph-count { padding: 0 6px 0 4px; white-space: nowrap; }
+.graph-bar .icon-btn { width: 26px; height: 26px; border-radius: 7px; font-size: 14px; line-height: 1; }
+.graph-bar .graph-fit {
+  height: 26px; padding: 0 9px; border-radius: 7px;
+  border: 1px solid var(--line-2); background: var(--card); color: var(--text);
+  font: 500 10.5px var(--font-ui);
+}
+.graph-bar .graph-fit:hover { border-color: var(--accent-line); }
+@media (max-width: 760px) {
+  .graph-bar { top: 10px; left: 10px; padding: 4px; gap: 2px; }
+  .graph-bar .graph-count { font-size: 9.5px; padding: 0 4px; }
+  .graph-bar .icon-btn { width: 30px; height: 30px; }
+  .graph-bar .graph-fit { height: 30px; }
+}

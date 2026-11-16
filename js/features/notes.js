@@ -631,6 +631,13 @@
       btn.onclick = function () {
         notesState().view = btn.dataset.view === 'graph' ? 'graph' : 'note';
         PH.store.saveNow();
+        /* On a phone the Files/Graph switch also lives in the explorer drawer.
+           Leaving the drawer open drew the graph behind it and hid the toolbar,
+           which read as "the graph vanished". Switching view closes it. */
+        if (window.innerWidth <= 760) {
+          const shell = document.getElementById('notes-shell');
+          if (shell) shell.classList.remove('side-open');
+        }
         syncViewSwitch();
         refreshCanvas();
       };
@@ -1284,7 +1291,27 @@
     return { nodes: nodes, edges: edges };
   }
 
+  /* The graph is the one screen that must never leave an empty page: a throw
+     here used to abort the whole notes render, which is why the page could end
+     up with no bar and nothing under it. */
   function renderGraph() {
+    try { renderGraphInner(); }
+    catch (error) {
+      console.error('Poly Notes graph failed:', error);
+      if (moduleState.cleanupGraph) { try { moduleState.cleanupGraph(); } catch (e) { /* already gone */ } moduleState.cleanupGraph = null; }
+      const canvas = document.getElementById('notes-canvas');
+      if (!canvas) return;
+      canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center">' +
+        '<div class="empty" style="max-width:420px">' + PH.icon('warning') +
+          '<strong>The graph could not be drawn</strong>' +
+          '<p>' + U.escapeHTML((error && error.message) || 'Unknown error') + '</p>' +
+          '<button class="btn primary sm mt-2" data-graph-retry>Try again</button></div></div>';
+      const retry = canvas.querySelector('[data-graph-retry]');
+      if (retry) retry.onclick = function () { renderGraph(); };
+    }
+  }
+
+  function renderGraphInner() {
     const canvas = document.getElementById('notes-canvas');
     if (!canvas) return;
     if (moduleState.cleanupGraph) { moduleState.cleanupGraph(); moduleState.cleanupGraph = null; }
@@ -1326,8 +1353,11 @@
     canvas.innerHTML = '<div class="graph-wrap"><svg class="graph-svg" id="graph-svg" role="img" aria-label="Notes graph"></svg></div>';
     const svg = canvas.querySelector('#graph-svg');
     const rect = canvas.getBoundingClientRect();
-    const width = Math.max(480, rect.width || 900);
-    const height = Math.max(380, rect.height || 620);
+    /* These stay mutable: the canvas is resized by orientation changes, the
+       phone keyboard and the bottom bar, and a frozen viewBox left the graph
+       squeezed into a corner of the new box. */
+    let width = Math.max(320, Math.round(rect.width) || 900);
+    let height = Math.max(320, Math.round(rect.height) || 620);
     let viewBox = { x: 0, y: 0, w: width, h: height };
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
 
@@ -1470,7 +1500,12 @@
     }
 
     /* Settle first so the first frame is already readable, then frame it. */
-    for (let settle = 0; settle < 320; settle++) step(0.9);
+    /* 320 settle frames is fine for a dozen notes but quadratic: a 250-note
+       vault spent seconds of blocked main thread before the first paint. The
+       frame budget keeps the first draw responsive at any size. */
+    const pairs = Math.max(1, (nodes.length * (nodes.length - 1)) / 2);
+    const settleFrames = Math.max(30, Math.min(320, Math.round(2600000 / pairs)));
+    for (let settle = 0; settle < settleFrames; settle++) step(0.9);
     fitViewBox();
     paint();
 
@@ -1478,6 +1513,36 @@
     tip.className = 'graph-tip';
     tip.style.display = 'none';
     canvas.querySelector('.graph-wrap').appendChild(tip);
+
+    /* A graph without any visible controls felt dead, especially on a phone
+       where a pinch is the only other way to zoom. This bar also reports what
+       is on screen, so an empty graph is explained instead of just blank. */
+    const bar = document.createElement('div');
+    bar.className = 'graph-bar';
+    bar.innerHTML =
+      '<span class="graph-count">' + nodes.length + ' nodes · ' + links.length + ' link' + (links.length === 1 ? '' : 's') + '</span>' +
+      '<button type="button" class="icon-btn" data-graph-zoom="out" aria-label="Zoom out">−</button>' +
+      '<button type="button" class="graph-fit" data-graph-zoom="fit">Fit</button>' +
+      '<button type="button" class="icon-btn" data-graph-zoom="in" aria-label="Zoom in">+</button>';
+    canvas.querySelector('.graph-wrap').appendChild(bar);
+
+    const zoomBy = function (ratio) {
+      const px = viewBox.x + viewBox.w / 2, py = viewBox.y + viewBox.h / 2;
+      viewBox = {
+        x: px - (px - viewBox.x) * ratio,
+        y: py - (py - viewBox.y) * ratio,
+        w: viewBox.w * ratio,
+        h: viewBox.h * ratio,
+      };
+      applyViewBox();
+    };
+    bar.querySelectorAll('[data-graph-zoom]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const action = btn.dataset.graphZoom;
+        if (action === 'fit') return fitViewBox();
+        zoomBy(action === 'out' ? 1.2 : 1 / 1.2);
+      });
+    });
 
     let pointerDrag = null;
     let dragPin = null;
@@ -1738,9 +1803,36 @@
     };
     raf = requestAnimationFrame(animate);
 
+    /* Re-frame whenever the canvas changes size. Swiping the drawer, rotating
+       the phone or opening the keyboard all change it, and before this the
+       graph kept drawing into the old box. */
+    let resizeObserver = null;
+    const fitToCanvas = function () {
+      const box = canvas.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const nextW = Math.round(box.width), nextH = Math.round(box.height);
+      if (Math.abs(nextW - width) < 2 && Math.abs(nextH - height) < 2) return;
+      width = nextW; height = nextH;
+      nodes.forEach(function (node) {
+        node.x = U.clamp(node.x, node.radius + 22, width - node.radius - 22);
+        node.y = U.clamp(node.y, node.radius + 22, height - node.radius - 22);
+      });
+      fitViewBox();
+      paint();
+    };
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(function () { fitToCanvas(); });
+      resizeObserver.observe(canvas);
+    }
+    window.addEventListener('resize', fitToCanvas);
+    window.addEventListener('orientationchange', fitToCanvas);
+
     moduleState.cleanupGraph = function () {
       if (raf) cancelAnimationFrame(raf);
       raf = null;
+      if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
+      window.removeEventListener('resize', fitToCanvas);
+      window.removeEventListener('orientationchange', fitToCanvas);
       cancelPointerDrag();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

@@ -869,7 +869,10 @@
       onMount: function (el) {
         el.dataset.coverId = PH.state.challengeBannerCoverId || '';
         const getBannerSrc = function () { return PH.media.src(el.dataset.coverId || PH.state.challengeBannerCoverId); };
-        bindImagePositionEditor(el, 'banner-cover', getBannerSrc, function () { return coverPosition; }, window.innerWidth <= 760 ? 1 : 2.4, function (position) { coverPosition = position; });
+        /* The banner is a wide strip in both layouts, so the phone gets the
+           desktop crop ratio instead of a square frame that never matched what
+           the page actually showed. */
+        bindImagePositionEditor(el, 'banner-cover', getBannerSrc, function () { return coverPosition; }, 2.4, function (position) { coverPosition = position; });
         const input = el.querySelector('#banner-image');
         input.addEventListener('change', async function () {
           const file = input.files[0];
@@ -882,7 +885,7 @@
           drop.appendChild(input);
           input.value = '';
           el.querySelector('#banner-image-position').innerHTML = imagePositionEditorHtml('banner-cover', media.dataUrl);
-          bindImagePositionEditor(el, 'banner-cover', getBannerSrc, function () { return coverPosition; }, window.innerWidth <= 760 ? 1 : 2.4, function (position) { coverPosition = position; });
+          bindImagePositionEditor(el, 'banner-cover', getBannerSrc, function () { return coverPosition; }, 2.4, function (position) { coverPosition = position; });
         });
       },
     });

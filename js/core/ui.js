@@ -12,9 +12,14 @@
 
   function syncScrim() {
     const drawer = document.getElementById('drawer');
-    const open = stack.length > 0 || (drawer && drawer.classList.contains('show'));
-    scrim().classList.toggle('show', open);
-    document.body.classList.toggle('no-scroll', open);
+    const drawerOpen = !!(drawer && drawer.classList.contains('show'));
+    const modalOpen = stack.length > 0;
+    /* The scrim belongs to the drawer. Dialogs dim the page with their own
+       layer so a dialog opened over the drawer (Settings → banner image) is not
+       buried under the drawer or the phone's bottom bar. */
+    scrim().classList.toggle('show', drawerOpen);
+    document.body.classList.toggle('no-scroll', drawerOpen || modalOpen);
+    document.body.classList.toggle('modal-open', modalOpen);
   }
 
   function escHandler(e) {
@@ -80,8 +85,10 @@
     const opts = options || {};
     const id = U.uid('modal');
     const wrapper = document.createElement('div');
-    wrapper.className = 'modal-layer';
-    wrapper.style.zIndex = String(70 + stack.length * 2);
+    /* The id container (#modal-layer) also carries this class, so the dialog
+       wrapper needs its own marker before it may paint a backdrop. */
+    wrapper.className = 'modal-layer dialog-layer';
+    wrapper.style.zIndex = String(90 + stack.length * 2);
     wrapper.dataset.modalId = id;
     const actionHtml = (opts.actions || []).map(function (action, index) {
       const cls = 'btn ' + (action.kind || 'outline') + (action.small ? ' sm' : '');
