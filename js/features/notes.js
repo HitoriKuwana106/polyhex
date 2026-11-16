@@ -2215,7 +2215,17 @@
     }
 
     if (notesState().view === 'graph' && notesState().modules.graph === false) notesState().view = 'note';
-    /* One-time disk layout: every space gets its own folder inside Poly Notes. */
+    /* One-time disk layout: every space gets its own folder inside Poly Notes.
+       A large vault takes a moment to move, so say what is happening instead
+       of leaving the page blank while it runs. */
+    if (PH.state.spaceLayout !== 'nested' && PH.storage.state().ready) {
+      el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr"><div class="notes-main"><div class="notes-canvas">' +
+        '<div class="empty" style="height:100%;place-content:center">' + PH.icon('folder') +
+          '<strong>Preparing your spaces…</strong>' +
+          '<p>Each space is being filed into its own folder inside Poly Notes. Nothing is deleted.</p>' +
+        '</div></div></div></div>';
+      PH.hydrateIcons(el);
+    }
     await ensureSpacesLayout();
     if (moduleState.error) {
       el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr"><div class="notes-main"><div class="notes-canvas">' +
