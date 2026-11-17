@@ -649,14 +649,14 @@
     return '<details id="push-server" class="notify-card notify-advanced">' +
       '<summary><b>Background push</b><span class="tiny muted">Optional · the reliable way to reach a closed app</span></summary>' +
       '<div class="notify-body">' +
-      '<p class="hint">Installed copies already try a background check. For push that always arrives, deploy the small Worker in <code>cloudflare/</code> once to your own Cloudflare account and enter its address and key here.</p>' +
-      '<div class="field"><label for="push-endpoint">Worker URL</label><input class="input" id="push-endpoint" placeholder="https://polyhex-push.account.workers.dev" value="' + U.escapeHTML(cfg.endpoint) + '"></div>' +
-      '<div class="field"><label for="push-key">VAPID public key</label><input class="input" id="push-key" placeholder="BEl…" value="' + U.escapeHTML(cfg.publicKey) + '"></div>' +
+      '<p class="hint">Paste the address of your Web Push Worker. It publishes its own VAPID key, so the key field can stay empty.</p>' +
+      '<div class="field"><label for="push-endpoint">Worker URL</label><input class="input" id="push-endpoint" placeholder="https://delicate-hill-63c1.you.workers.dev" value="' + U.escapeHTML(cfg.endpoint) + '"></div>' +
+      '<div class="field"><label for="push-key">VAPID public key (optional)</label><input class="input" id="push-key" placeholder="Fetched from the Worker" value="' + U.escapeHTML(cfg.publicKey) + '"></div>' +
       '<div class="flex wrap" style="gap:6px">' +
         '<button class="btn sm outline" data-webpush-save>Save</button>' +
-        '<button class="btn sm primary" data-webpush-enable>Turn on</button>' +
+        '<button class="btn sm primary" data-webpush-enable>Enable notifications</button>' +
+        '<button class="btn sm ghost" data-webpush-off>Disable notifications</button>' +
         '<button class="btn sm ghost" data-webpush-test>Server test</button>' +
-        '<button class="btn sm ghost" data-webpush-off>Turn off</button>' +
       '</div>' +
       '<p class="hint mt-2" id="webpush-status">Checking…</p>' +
       '</div></details>';
@@ -744,20 +744,30 @@
     const refresh = async function () {
       if (!status) return;
       const info = await PH.webpush.status();
-      if (!info.supported) status.textContent = 'This browser cannot receive background push. In-app reminders still work.';
-      else if (!info.configured) status.textContent = 'Not configured. Add the Worker URL and public key, then turn it on.';
-      else if (info.subscribed) status.textContent = 'Connected. Reminders are scheduled on the Worker.';
-      else status.textContent = 'Configured. Turn it on to subscribe this device.';
+      if (!info.supported) status.textContent = 'This browser cannot receive push notifications. In-app reminders still work.';
+      else if (!info.configured) status.textContent = 'Not configured. Paste your Worker URL, then enable notifications.';
+      else if (info.permission === 'denied') status.textContent = 'Permission denied. Allow notifications for this site in the browser, then try again.';
+      else if (info.subscribed) status.textContent = 'Subscribed. This device is registered with your Worker.';
+      else status.textContent = 'Ready. Enable notifications to subscribe this device.';
     };
     refresh();
 
     const save = root.querySelector('[data-webpush-save]');
-    if (save) save.onclick = function () {
-      const endpoint = root.querySelector('#push-endpoint').value.trim();
+    if (save) save.onclick = async function () {
+      const endpoint = root.querySelector('#push-endpoint').value.trim().replace(/\/+$/, '');
       const publicKey = root.querySelector('#push-key').value.trim();
       PH.webpush.saveConfig({ endpoint: endpoint, publicKey: publicKey });
+      /* A saved key is only a fallback; the Worker's own key is used when empty. */
+      let fetched = '';
+      if (endpoint && !publicKey) {
+        try { fetched = await PH.webpush.keyFromWorker(); }
+        catch (error) { fetched = ''; }
+      }
+      if (fetched) root.querySelector('#push-key').value = fetched;
       refresh();
-      PH.ui.toast(endpoint && publicKey ? 'Cloudflare push saved' : 'Add both the URL and the public key', endpoint && publicKey ? 'ok' : 'err');
+      if (!endpoint) PH.ui.toast('Paste the Worker URL first.', 'err');
+      else if (fetched) PH.ui.toast('Worker saved and its VAPID key fetched', 'ok');
+      else PH.ui.toast('Worker URL saved', 'ok');
     };
 
     const enableButton = root.querySelector('[data-webpush-enable]');
@@ -765,12 +775,13 @@
       enableButton.disabled = true;
       try {
         await PH.webpush.enable();
-        PH.ui.toast('Cloudflare push is on for this device', 'ok');
+        PH.ui.toast('Notifications enabled. This device is subscribed.', 'ok');
       } catch (error) {
         const message = String((error && error.message) || '');
-        if (message === 'not-configured') PH.ui.toast('Save the Worker URL and public key first.', 'err');
+        if (message === 'not-configured') PH.ui.toast('Save the Worker URL first.', 'err');
         else if (message === 'permission-denied') PH.ui.toast('Notifications are blocked for this site.', 'err');
-        else if (message === 'unsupported') PH.ui.toast('This browser cannot use push.', 'err');
+        else if (message === 'unsupported') PH.ui.toast('This browser cannot use push notifications.', 'err');
+        else if (message.indexOf('key-') === 0) PH.ui.toast('The Worker did not return a VAPID key (' + message + ').', 'err');
         else PH.ui.toast('Push could not start: ' + message, 'err');
       }
       enableButton.disabled = false;
@@ -779,8 +790,8 @@
 
     const off = root.querySelector('[data-webpush-off]');
     if (off) off.onclick = async function () {
-      await PH.webpush.disable();
-      PH.ui.toast('Cloudflare push is off', 'ok');
+      try { await PH.webpush.disable(); PH.ui.toast('Notifications disabled for this device.', 'ok'); }
+      catch (error) { PH.ui.toast('Could not unsubscribe: ' + ((error && error.message) || 'unknown'), 'err'); }
       refresh();
     };
 

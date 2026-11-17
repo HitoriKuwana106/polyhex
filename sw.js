@@ -1,6 +1,6 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v9';
+const VERSION = 'polyhex-v10';
 /* Absolute URLs so Android can fetch the artwork even when the app was closed
    when the notification fired. A relative path resolves against the worker, but
    the icon loader is not the worker and a miss falls back to the blue bell. */
@@ -71,18 +71,21 @@ self.addEventListener('activate', function (event) {
 });
 
 /* -------------------------------- web push -------------------------------- */
-/* Cloudflare sends a JSON payload: { title, body, tag, url, icon }. */
+/* Cloudflare sends a JSON payload: { title, body, icon, data }. `data` is the
+   notification's own payload; a `url` (or `link`) in it is where a tap lands. */
 self.addEventListener('push', function (event) {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; }
-  catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (e) { payload = { body: event.data ? event.data.text() : '' }; }
+  const extra = (payload.data && typeof payload.data === 'object') ? payload.data : {};
+  const target = extra.url || extra.link || payload.url || './#/home';
   event.waitUntil(
-    self.registration.showNotification(data.title || 'PolyHex', {
-      body: data.body || '',
-      tag: data.tag || 'polyhex',
-      icon: data.icon || ICON_URL,
+    self.registration.showNotification(payload.title || 'PolyHex', {
+      body: payload.body || '',
+      tag: payload.tag || extra.tag || 'polyhex',
+      icon: payload.icon || ICON_URL,
       badge: BADGE_URL,
-      data: { url: data.url || './#/home' },
+      data: Object.assign({}, extra, { url: target }),
       renotify: false,
     })
   );
@@ -90,7 +93,8 @@ self.addEventListener('push', function (event) {
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || './#/home';
+  const payload = event.notification.data || {};
+  const target = payload.url || payload.link || './#/home';
   event.waitUntil((async function () {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {

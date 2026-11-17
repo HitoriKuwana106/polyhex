@@ -15,11 +15,14 @@
     catch (e) { return {}; }
   }
 
+  /* The Worker URL is the only thing that has to be entered: it publishes its
+     own VAPID key at GET /vapidPublicKey. A saved key is still honoured, so a
+     device that subscribed before keeps using the key it subscribed with. */
   function config() {
     const local = saved();
     const endpoint = String(local.endpoint || BASE.endpoint || '').trim().replace(/\/+$/, '');
     const publicKey = String(local.publicKey || BASE.publicKey || '').trim();
-    return { endpoint: endpoint, publicKey: publicKey, configured: !!(endpoint && publicKey) };
+    return { endpoint: endpoint, publicKey: publicKey, configured: !!endpoint };
   }
 
   function saveConfig(patch) {
@@ -39,6 +42,19 @@
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return bytes;
+  }
+
+  async function keyFromWorker() {
+    const cfg = config();
+    if (cfg.publicKey) return cfg.publicKey;
+    if (!cfg.endpoint) throw new Error('not-configured');
+    const response = await fetch(cfg.endpoint + '/vapidPublicKey', { method: 'GET', headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error('key-' + response.status);
+    const data = await response.json();
+    const key = String((data && data.publicKey) || '').trim();
+    if (!key) throw new Error('key-missing');
+    saveConfig({ publicKey: key });
+    return key;
   }
 
   async function registration() {
@@ -116,27 +132,25 @@
     const reg = await registration();
     if (!reg || !reg.pushManager) throw new Error('no-service-worker');
 
+    /* The Worker speaks a plain PushSubscription: { endpoint, keys }. */
+    const key = await keyFromWorker();
     let subscription = await reg.pushManager.getSubscription();
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: keyBytes(cfg.publicKey),
+        applicationServerKey: keyBytes(key),
       });
     }
-    await post('/subscribe', {
-      subscription: subscription.toJSON(),
-      profile: profileInfo(),
-      schedule: schedule(),
-    });
+    await post('/subscribe', subscription.toJSON());
     return subscription;
   }
 
   async function disable() {
     const subscription = await current();
-    if (subscription) {
-      try { await post('/unsubscribe', { endpoint: subscription.endpoint }); } catch (e) { /* server may be gone */ }
-      try { await subscription.unsubscribe(); } catch (e) { /* already gone */ }
-    }
+    if (!subscription) return true;
+    const endpoint = subscription.endpoint;
+    try { await subscription.unsubscribe(); } catch (e) { /* already gone */ }
+    try { await post('/unsubscribe', { endpoint: endpoint }); } catch (e) { /* server may be gone */ }
     return true;
   }
 
@@ -147,11 +161,7 @@
     const subscription = await current();
     if (!subscription) return false;
     try {
-      await post('/subscribe', {
-        subscription: subscription.toJSON(),
-        profile: profileInfo(),
-        schedule: schedule(),
-      });
+      await post('/subscribe', subscription.toJSON());
       return true;
     } catch (e) { return false; }
   }
@@ -159,7 +169,11 @@
   async function test() {
     const subscription = await current();
     if (!subscription) throw new Error('not-subscribed');
-    return post('/test', { endpoint: subscription.endpoint });
+    return post('/send', {
+      title: 'PolyHex',
+      body: 'Background push is connected.',
+      data: { url: '#/home' },
+    });
   }
 
   async function status() {
@@ -187,6 +201,7 @@
   PH.webpush = {
     config: config,
     saveConfig: saveConfig,
+    keyFromWorker: keyFromWorker,
     supported: supported,
     schedule: schedule,
     enable: enable,
