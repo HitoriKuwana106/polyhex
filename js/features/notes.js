@@ -278,6 +278,7 @@
             '<span class="chev">' + (hasChildren ? PH.icon('chevron-right') : '') + '</span>' +
             PH.icon('folder') +
             '<span class="name">' + U.escapeHTML(child.name) + '</span>' +
+            '<span class="tree-del" role="button" tabindex="0" data-del-node="' + U.escapeHTML(child.path) + '" data-del-kind="directory" title="Delete folder" aria-label="Delete folder">' + PH.icon('trash', 'ico-sm') + '</span>' +
           '</button>' +
           (open ? '<div class="tree-children">' + treeHtml(child, depth + 1) + '</div>' : '') +
         '</div>';
@@ -286,7 +287,8 @@
       return '<button class="tree-row ' + (active ? 'active' : '') + '" data-open-note="' + U.escapeHTML(child.path) + '"' +
         ' data-node-path="' + U.escapeHTML(child.path) + '" data-node-kind="note" draggable="true"' +
         ' title="' + U.escapeHTML(child.path) + '" style="padding-left:' + (8 + depth * 6) + 'px">' +
-        '<span class="chev"></span>' + PH.icon('note') + '<span class="name">' + U.escapeHTML(child.name) + '</span></button>';
+        '<span class="chev"></span>' + PH.icon('note') + '<span class="name">' + U.escapeHTML(child.name) + '</span>' +
+        '<span class="tree-del" role="button" tabindex="0" data-del-node="' + U.escapeHTML(child.path) + '" data-del-kind="note" title="Delete note" aria-label="Delete note">' + PH.icon('trash', 'ico-sm') + '</span></button>';
     }).join('');
   }
 
@@ -351,6 +353,19 @@
       btn.onclick = function (event) {
         if (Date.now() < treeClickGuard) { event.preventDefault(); return; }
         openNote(btn.dataset.openNote);
+      };
+    });
+    explorer.querySelectorAll('[data-del-node]').forEach(function (el) {
+      el.onclick = function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        deleteNode(el.dataset.delNode, el.dataset.delKind);
+      };
+      el.onkeydown = function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        deleteNode(el.dataset.delNode, el.dataset.delKind);
       };
     });
     bindTreeDnD(explorer);
@@ -705,7 +720,7 @@
       btn.onclick = function () {
         if (action === 'new-note') return newNote();
         if (action === 'capture') return openDraft();
-        if (action === 'new-category') return createCategory();
+        if (action === 'new-category') return createFolder();
         if (action === 'new-folder') return createFolder();
         if (action === 'space') return openSpaces();
         if (action === 'settings') return PH.settings.openSettings();
@@ -796,18 +811,18 @@
       '<div class="empty" style="max-width:440px">' + PH.icon(blank ? 'folder' : 'note') +
         '<strong>' + (blank ? 'This space is empty' : 'Nothing open') + '</strong>' +
         '<p>' + (blank
-          ? 'You are in “' + U.escapeHTML(activeSpace().name) + '”. Add a note or a category — everything you add stays inside this space.'
+          ? 'You are in “' + U.escapeHTML(activeSpace().name) + '”. Add a note or a folder — everything you add stays inside this space.'
           : 'Pick a note in the explorer, open the graph, or capture a thought with Draft Mode.') + '</p>' +
         '<div class="flex" style="gap:8px;flex-wrap:wrap;justify-content:center">' +
           '<button class="btn primary sm" data-empty-note>New note</button>' +
-          '<button class="btn outline sm" data-empty-category>New category</button>' +
+          '<button class="btn outline sm" data-empty-category>New folder</button>' +
           (blank ? '' : '<button class="btn outline sm" data-empty-graph>Graph view</button>') +
         '</div>' +
       '</div></div>';
     const noteBtn = canvas.querySelector('[data-empty-note]');
     if (noteBtn) noteBtn.onclick = newNote;
     const categoryBtn = canvas.querySelector('[data-empty-category]');
-    if (categoryBtn) categoryBtn.onclick = createCategory;
+    if (categoryBtn) categoryBtn.onclick = function () { createFolder(); };
     const graphBtn = canvas.querySelector('[data-empty-graph]');
     if (graphBtn) graphBtn.onclick = function () { notesState().view = 'graph'; PH.store.saveNow(); refreshCanvas(); };
   }
@@ -950,6 +965,7 @@
       readingBtn.innerHTML = PH.icon('eye', 'ico-sm') + (moduleState.reading ? 'Edit' : 'Read');
     };
 
+    enableImageEditing(mount, controller);
     hydrateImages(canvas);
     updateWords();
     renderRail(path);
@@ -1137,6 +1153,95 @@
     });
   }
 
+  /* Pictures in a note are steerable: tap one to select it, drag its corner to
+     resize it, drag the picture itself to move it. The width travels in the
+     markdown as "w=NN" so it survives closing and reopening the note. */
+  function enableImageEditing(mount, controller) {
+    const body = mount.querySelector('.journal-body');
+    if (!body) return;
+    const handle = document.createElement('span');
+    handle.className = 'img-handle';
+    handle.setAttribute('aria-hidden', 'true');
+    mount.appendChild(handle);
+    let selected = null;
+    let resizing = null;
+    let dragging = null;
+
+    const place = function () {
+      if (!selected || !selected.isConnected) { handle.style.display = 'none'; return; }
+      const box = selected.getBoundingClientRect();
+      const host = mount.getBoundingClientRect();
+      if (!box.width) { handle.style.display = 'none'; return; }
+      handle.style.display = 'block';
+      handle.style.left = (box.right - host.left - 9) + 'px';
+      handle.style.top = (box.bottom - host.top - 9) + 'px';
+    };
+    const select = function (img) {
+      if (selected && selected !== img) selected.classList.remove('selected');
+      selected = img && img.tagName === 'IMG' ? img : null;
+      if (selected) selected.classList.add('selected');
+      place();
+    };
+    const changed = function () { body.dispatchEvent(new Event('input', { bubbles: true })); };
+
+    body.addEventListener('click', function (event) {
+      select(event.target.closest ? event.target.closest('img') : null);
+    });
+
+    handle.addEventListener('pointerdown', function (event) {
+      if (!selected) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resizing = { x: event.clientX, width: selected.getBoundingClientRect().width };
+      try { handle.setPointerCapture(event.pointerId); } catch (e) { /* not capturable */ }
+    });
+    handle.addEventListener('pointermove', function (event) {
+      if (!resizing || !selected) return;
+      const max = Math.max(120, body.clientWidth);
+      const width = Math.round(Math.min(max, Math.max(72, resizing.width + (event.clientX - resizing.x))));
+      selected.style.width = width + 'px';
+      selected.setAttribute('data-width', String(width));
+      place();
+    });
+    const finishResize = function () {
+      if (!resizing) return;
+      resizing = null;
+      changed();
+    };
+    handle.addEventListener('pointerup', finishResize);
+    handle.addEventListener('pointercancel', finishResize);
+
+    body.addEventListener('dragstart', function (event) {
+      const img = event.target.closest ? event.target.closest('img') : null;
+      if (!img) return;
+      dragging = img;
+      select(img);
+      try {
+        event.dataTransfer.setData('text/plain', '');
+        event.dataTransfer.effectAllowed = 'move';
+      } catch (e) { /* older browsers */ }
+    });
+    body.addEventListener('dragover', function (event) {
+      if (!dragging) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    });
+    body.addEventListener('drop', function (event) {
+      if (!dragging) return;
+      event.preventDefault();
+      const range = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
+      if (range && body.contains(range.startContainer)) range.insertNode(dragging);
+      else body.appendChild(dragging);
+      dragging = null;
+      place();
+      changed();
+    });
+
+    body.addEventListener('input', function () { setTimeout(place, 0); });
+    body.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+  }
+
   async function hydrateImages(root) {
     const images = Array.from(root.querySelectorAll('img[data-src]'));
     for (const img of images) {
@@ -1222,30 +1327,30 @@
 
   function routeDraft(title, markdown, categories) {
     if (!title) { PH.ui.toast('Give the note a title before routing it.', 'err'); return; }
+    /* Every folder in this space, indented, plus the root as the default. */
+    const folders = [];
+    (function walk(node, depth) {
+      (node.children || []).forEach(function (child) {
+        if (child.kind !== 'directory') return;
+        folders.push({ path: child.path, label: new Array(depth + 1).join('— ') + child.name });
+        walk(child, depth + 1);
+      });
+    })(moduleState.tree || { children: [] }, 0);
     const modal = PH.ui.openModal({
       title: 'Where does it live?',
-      subtitle: 'A note is a real .md file inside Poly Notes/Category/Folder/.',
+      subtitle: 'A note is a real .md file inside this space. Pick a folder or keep it at the top.',
       body:
         '<div class="form-grid">' +
-          '<div class="field"><label for="route-category">Category</label><div class="select-wrap"><select class="select" id="route-category">' +
-            (categories.length ? categories.map(function (cat) { return '<option value="' + U.escapeHTML(cat.name) + '">' + U.escapeHTML(cat.name) + '</option>'; }).join('') : '<option value="">Hobbies</option>') +
-            '<option value="__new">+ New category…</option>' +
+          '<div class="field"><label for="route-folder">Folder</label><div class="select-wrap"><select class="select" id="route-folder">' +
+            '<option value="">Space root (no folder)</option>' +
+            folders.map(function (folder) { return '<option value="' + U.escapeHTML(folder.path) + '">' + U.escapeHTML(folder.label) + '</option>'; }).join('') +
           '</select></div></div>' +
-          '<div class="field"><label for="route-folder">Folder (optional)</label><input class="input" id="route-folder" placeholder="e.g. Ideas"></div>' +
         '</div>' +
-        '<p class="modal-note">The file is saved now. You can move it later in your own folder.</p>',
+        '<p class="modal-note">The file is saved now. You can move it later by dragging it in the explorer.</p>',
       actions: [
         { label: 'Back', kind: 'ghost' },
         { label: 'Save note', kind: 'primary', onClick: async function (el) {
-          let category = el.querySelector('#route-category').value;
-          if (!category || category === '__new') {
-            category = await PH.ui.promptModal({ title: 'New category', label: 'Category name', placeholder: 'Ideas', confirmLabel: 'Create' });
-            if (!category) return false;
-          }
-          const folder = el.querySelector('#route-folder').value.trim();
-          const parts = [vaultRoot(), U.safeFileName(category)];
-          if (folder) parts.push(U.safeFileName(folder));
-          const base = parts.join('/');
+          const base = el.querySelector('#route-folder').value || vaultRoot();
           const fileName = U.safeFileName(title);
           let path = base + '/' + fileName + '.md';
           let counter = 2;
@@ -1262,19 +1367,6 @@
           PH.ui.toast('Saved to ' + path, 'ok');
         } },
       ],
-      onMount: function (el) {
-        el.querySelector('#route-category').addEventListener('change', function (event) {
-          if (event.target.value === '__new') {
-            PH.ui.promptModal({ title: 'New category', label: 'Category name', placeholder: 'Ideas', confirmLabel: 'Create' }).then(function (name) {
-              if (!name) { event.target.value = categories[0] ? categories[0].name : ''; return; }
-              const option = document.createElement('option');
-              option.value = name; option.textContent = name;
-              option.selected = true;
-              event.target.insertBefore(option, event.target.querySelector('option[value="__new"]'));
-            });
-          }
-        });
-      },
     });
     return modal;
   }
@@ -1421,45 +1513,48 @@
     });
   }
 
-  async function createCategory() {
+  /* A folder is just a folder: it sits in the space (or in a folder you pick)
+     and a note can live in the space root. Nothing has to be a "category"
+     before a note can exist, which is what the old flow forced. */
+  async function createFolder(parentPath) {
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
-    const name = await PH.ui.promptModal({ title: 'New category', label: 'Category name', placeholder: 'Ideas, Trading, Journal…', confirmLabel: 'Create category' });
+    const base = parentPath || vaultRoot();
+    const name = await PH.ui.promptModal({ title: 'New folder', label: 'Folder name', placeholder: 'Ideas, Trading, Journal…', confirmLabel: 'Create folder' });
     if (!name) return;
+    const path = base + '/' + U.safeFileName(name);
     try {
-      await PH.storage.writeFile(vaultRoot() + '/' + U.safeFileName(name) + '/.keep', '');
+      await PH.storage.writeFile(path + '/.keep', '');
       await refreshVault();
-      PH.ui.toast('Category created', 'ok');
-      ensureExpanded(vaultRoot() + '/' + U.safeFileName(name));
+      ensureExpanded(path);
       renderExplorer();
-    } catch (error) { PH.ui.toast('Could not create the category: ' + error.message, 'err'); }
+      PH.ui.toast('Folder created', 'ok');
+    } catch (error) { PH.ui.toast('Could not create the folder: ' + error.message, 'err'); }
   }
+  /* Older markup and menu entries still call this name. */
+  const createCategory = createFolder;
 
-  async function createFolder() {
+  /* Deleting a note or a folder removes it from the space for good, and every
+     piece of state that pointed at it goes with it. */
+  function deleteNode(path, kind) {
     if (!PH.storage.state().ready) { PH.settings.openStorageSetup(); return; }
-    const categories = (moduleState.tree ? moduleState.tree.children : []).filter(function (n) { return n.kind === 'directory'; });
-    if (!categories.length) { PH.ui.toast('Create a category first.', 'err'); return; }
+    const name = String(path || '').split('/').pop().replace(/\.md$/i, '');
     PH.ui.openModal({
-      title: 'New folder',
-      subtitle: 'Folders sit inside a category, notes inside a folder.',
-      body:
-        '<div class="field"><label for="folder-name">Folder name</label><input class="input" id="folder-name" placeholder="Ideas" autofocus></div>' +
-        '<div class="field"><label for="folder-category">Category</label><div class="select-wrap"><select class="select" id="folder-category">' +
-          categories.map(function (cat) { return '<option value="' + U.escapeHTML(cat.path) + '">' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
-        '</select></div></div>',
+      title: 'Delete “' + name + '”?',
+      subtitle: kind === 'directory' ? 'The folder and everything inside it are removed from this space.' : 'The note is removed from this space.',
+      body: '<p class="modal-note">This cannot be undone.</p>',
       actions: [
         { label: 'Cancel', kind: 'ghost' },
-        { label: 'Create folder', kind: 'primary', onClick: async function (el) {
-          const name = el.querySelector('#folder-name').value.trim();
-          if (!name) { PH.ui.toast('Name the folder.', 'err'); return false; }
-          const category = el.querySelector('#folder-category').value;
-          try {
-            await PH.storage.writeFile(category + '/' + U.safeFileName(name) + '/.keep', '');
-            await refreshVault();
-            ensureExpanded(category + '/' + U.safeFileName(name));
-            ensureExpanded(category);
-            renderExplorer();
-            PH.ui.toast('Folder created', 'ok');
-          } catch (error) { PH.ui.toast('Could not create the folder: ' + error.message, 'err'); return false; }
+        { label: 'Delete', kind: 'danger', onClick: async function () {
+          try { await PH.storage.remove(path); }
+          catch (error) { PH.ui.toast('Could not delete it: ' + error.message, 'err'); return false; }
+          cleanSpaceState(path);
+          PH.ui.closeAllModals();
+          await loadTree();
+          renderExplorer();
+          if (notesState().view === 'graph') renderGraph();
+          else if (notesState().openPath) openNote(notesState().openPath, { skipHistory: true });
+          else emptyCanvas();
+          PH.ui.toast('Deleted “' + name + '”', 'ok');
         } },
       ],
     });
@@ -1574,16 +1669,16 @@
       canvas.innerHTML = '<div style="height:100%;display:grid;place-items:center">' +
         '<div class="empty" style="max-width:420px">' + PH.icon('grid') +
           '<strong>This space is empty</strong>' +
-          '<p>Notes and folders in “' + U.escapeHTML(activeSpace().name) + '” fill this graph. Create a note or a category and it appears here.</p>' +
+          '<p>Notes and folders in “' + U.escapeHTML(activeSpace().name) + '” fill this graph. Create a note or a folder and it appears here.</p>' +
           '<div class="flex" style="gap:8px;justify-content:center;margin-top:10px">' +
             '<button class="btn primary sm" data-empty-note>New note</button>' +
-            '<button class="btn outline sm" data-empty-category>New category</button>' +
+            '<button class="btn outline sm" data-empty-category>New folder</button>' +
           '</div>' +
         '</div></div>';
       const noteBtn = canvas.querySelector('[data-empty-note]');
       if (noteBtn) noteBtn.onclick = newNote;
       const categoryBtn = canvas.querySelector('[data-empty-category]');
-      if (categoryBtn) categoryBtn.onclick = createCategory;
+      if (categoryBtn) categoryBtn.onclick = function () { createFolder(); };
       return;
     }
 
@@ -1756,30 +1851,11 @@
        is on screen, so an empty graph is explained instead of just blank. */
     const bar = document.createElement('div');
     bar.className = 'graph-bar';
+    /* Zooming is a gesture now, not a button: wheel on a computer, pinch on a
+       phone, double-click or double-tap to frame everything again. */
     bar.innerHTML =
-      '<span class="graph-count">' + nodes.length + ' nodes · ' + links.length + ' link' + (links.length === 1 ? '' : 's') + '</span>' +
-      '<button type="button" class="icon-btn" data-graph-zoom="out" aria-label="Zoom out">−</button>' +
-      '<button type="button" class="graph-fit" data-graph-zoom="fit">Fit</button>' +
-      '<button type="button" class="icon-btn" data-graph-zoom="in" aria-label="Zoom in">+</button>';
+      '<span class="graph-count">' + nodes.length + ' nodes · ' + links.length + ' link' + (links.length === 1 ? '' : 's') + '</span>';
     canvas.querySelector('.graph-wrap').appendChild(bar);
-
-    const zoomBy = function (ratio) {
-      const px = viewBox.x + viewBox.w / 2, py = viewBox.y + viewBox.h / 2;
-      viewBox = {
-        x: px - (px - viewBox.x) * ratio,
-        y: py - (py - viewBox.y) * ratio,
-        w: viewBox.w * ratio,
-        h: viewBox.h * ratio,
-      };
-      applyViewBox();
-    };
-    bar.querySelectorAll('[data-graph-zoom]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const action = btn.dataset.graphZoom;
-        if (action === 'fit') return fitViewBox();
-        zoomBy(action === 'out' ? 1.2 : 1 / 1.2);
-      });
-    });
 
     let pointerDrag = null;
     let dragPin = null;
@@ -1845,6 +1921,59 @@
       if (event.target.closest && event.target.closest('[data-node]')) return;
       fitViewBox();
     });
+
+    /* Two fingers zoom around their midpoint, the way a map does. The − and +
+       buttons are gone: a touch screen and a wheel are the controls now, and a
+       quick double-tap frames everything again. */
+    const touches = new Map();
+    let pinch = null;
+    let lastTapEnd = 0;
+    svg.addEventListener('pointerdown', function (event) {
+      if (event.pointerType !== 'touch') return;
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touches.size !== 2) return;
+      panning = null;
+      svg.classList.remove('panning');
+      const pts = Array.from(touches.values());
+      pinch = {
+        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        view: Object.assign({}, viewBox),
+        mid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
+      };
+    }, true);
+    svg.addEventListener('pointermove', function (event) {
+      if (event.pointerType !== 'touch' || touches.size !== 2) return;
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (!pinch || !pinch.dist) return;
+      const pts = Array.from(touches.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (!dist) return;
+      const box = svg.getBoundingClientRect();
+      const px = pinch.view.x + ((pinch.mid.x - box.left) / box.width) * pinch.view.w;
+      const py = pinch.view.y + ((pinch.mid.y - box.top) / box.height) * pinch.view.h;
+      const ratio = U.clamp(pinch.view.w * (pinch.dist / dist), 140, width * 2.2) / pinch.view.w;
+      viewBox = {
+        x: px - (px - pinch.view.x) * ratio,
+        y: py - (py - pinch.view.y) * ratio,
+        w: pinch.view.w * ratio,
+        h: pinch.view.h * ratio,
+      };
+      applyViewBox();
+      if (event.cancelable) event.preventDefault();
+    }, { passive: false });
+    const endTouch = function (event) {
+      if (event.pointerType !== 'touch') return;
+      const single = touches.size === 1;
+      touches.delete(event.pointerId);
+      if (touches.size < 2) pinch = null;
+      if (!single || pointerDrag) return;
+      if (event.target.closest && event.target.closest('[data-node]')) return;
+      const now = Date.now();
+      if (now - lastTapEnd < 320) fitViewBox();
+      lastTapEnd = now;
+    };
+    svg.addEventListener('pointerup', endTouch);
+    svg.addEventListener('pointercancel', endTouch);
 
     function showTip(node, event) {
       tip.textContent = node.label;
@@ -2158,7 +2287,7 @@
         '<button class="pop-row" data-menu="modules" style="width:100%"><span>Modules</span></button>' +
         '<button class="pop-row" data-menu="daily" style="width:100%"><span>Open today’s journal</span></button>' +
         '<button class="pop-row" data-menu="settings" style="width:100%"><span>Settings</span></button>' +
-        '<button class="pop-row" data-menu="category" style="width:100%"><span>New category</span></button>' +
+        '<button class="pop-row" data-menu="folder" style="width:100%"><span>New folder</span></button>' +
         '<button class="pop-row" data-menu="space" style="width:100%"><span>New space</span></button>',
       onMount: function (pop) {
         pop.querySelectorAll('[data-menu]').forEach(function (btn) {
@@ -2168,7 +2297,7 @@
             if (action === 'modules') openModules();
             if (action === 'daily') PH.editor.openJournal(U.todayKey(), { onSaved: function () { PH.refresh(); } });
             if (action === 'settings') PH.settings.openSettings();
-            if (action === 'category') createCategory();
+            if (action === 'folder') createFolder();
             if (action === 'space') createSpace();
           };
         });

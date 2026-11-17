@@ -9,10 +9,19 @@
   function escapeHtml(value) { return U.escapeHTML(value); }
 
   function inlineMarkdown(text) {
-    let html = escapeHtml(text);
-    html = html.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) {
-      return '<img alt="' + alt + '" src="' + src + '" data-src="' + src + '">';
+    /* Images are lifted out before the text is escaped: escaping turned < and "
+       into entities first, so the image pattern never matched and every picture
+       came back as literal markdown. A vault path contains spaces, so the path
+       is bracketed, and an optional "w=NN" title carries the dragged size. */
+    const slots = [];
+    const raw = String(text == null ? '' : text).replace(/!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"([^"]*)")?\s*\)/g, function (m, alt, angled, plain, title) {
+      const src = angled || plain || '';
+      const size = title ? /(?:^|\s)w=(\d+)/.exec(title) : null;
+      slots.push('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '" data-src="' + escapeHtml(src) + '"' +
+        (size ? ' data-width="' + size[1] + '" style="width:' + size[1] + 'px"' : '') + '>');
+      return '\u0000' + (slots.length - 1) + '\u0000';
     });
+    let html = escapeHtml(raw);
     html = html.replace(/\[\[([^\]]+)\]\]/g, function (m, target) {
       const label = target.split('|').pop();
       return '<span class="wikilink" data-note="' + escapeHtml(target.split('|')[0].replace(/#.*$/, '').trim()) + '">' + escapeHtml(label) + '</span>';
@@ -27,6 +36,7 @@
     html = html.replace(/(^|[\s(])_([^_\n]+)_/g, '$1<em>$2</em>');
     html = html.replace(/~~([^~]+)~~/g, '<s>$1</s>');
     html = html.replace(/&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/g, '<u>$1</u>');
+    html = html.replace(/\u0000(\d+)\u0000/g, function (m, index) { return slots[Number(index)] || ''; });
     return html;
   }
 
@@ -93,6 +103,16 @@
   }
 
   /* ----------------------------- markdown out ------------------------------- */
+  /* One image, one markdown form: always bracket the path, and keep the width
+     when the note has been resized. */
+  function imageMarkdown(node) {
+    const src = node.getAttribute('data-src') || node.getAttribute('src') || '';
+    const style = node.getAttribute('style') || '';
+    const width = node.getAttribute('data-width') || (/width:\s*(\d+(?:\.\d+)?)px/.exec(style) || [])[1];
+    const title = width ? ' "w=' + Math.round(Number(width)) + '"' : '';
+    return '![' + (node.getAttribute('alt') || '') + '](<' + src + '>' + title + ')';
+  }
+
   function inlineOf(node) {
     let out = '';
     node.childNodes.forEach(function (child) {
@@ -106,7 +126,7 @@
       else if (tag === 's' || tag === 'del') out += '~~' + content + '~~';
       else if (tag === 'code') out += '`' + content + '`';
       else if (tag === 'a') out += '[' + content + '](' + (child.getAttribute('href') || '') + ')';
-      else if (tag === 'img') out += '![' + (child.getAttribute('alt') || '') + '](' + (child.getAttribute('data-src') || child.getAttribute('src') || '') + ')';
+      else if (tag === 'img') out += imageMarkdown(child);
       else if (child.classList && child.classList.contains('wikilink')) out += '[[' + (child.getAttribute('data-note') || content) + ']]';
       else if (tag === 'br') out += '\n';
       else out += content;
@@ -128,7 +148,7 @@
     }
     if (tag === 'li') return inlineOf(node);
     if (tag === 'hr') return '---';
-    if (tag === 'img') return '![' + (node.getAttribute('alt') || '') + '](' + (node.getAttribute('data-src') || node.getAttribute('src') || '') + ')';
+    if (tag === 'img') return imageMarkdown(node);
     if (tag === 'br') return '';
     return inlineOf(node);
   }

@@ -162,17 +162,23 @@
   }
 
   function accentCss() {
-    const value = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
-    const source = value || '#f4f2f8';
-    /* The stage behind the body is always near-black. A near-black light-mode
-       accent would draw an invisible figure, so keep the hologram bright. */
+    const styles = getComputedStyle(document.documentElement);
+    const value = styles.getPropertyValue('--accent').trim();
+    const source = value || styles.getPropertyValue('--accent-2').trim() || '#f4f2f8';
     const hex = /^#?([0-9a-f]{6})$/i.exec(source);
-    if (hex) {
-      const n = parseInt(hex[1], 16);
-      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-      if ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.55) return '#ece9f5';
+    if (!hex) return source;
+    const n = parseInt(hex[1], 16);
+    let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    /* The stage is near-black, so a very dark accent would be invisible. Lift
+       it toward white instead of replacing it: the body keeps the theme's hue
+       rather than turning white in every theme. */
+    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    if (lum < 0.45) {
+      const mix = 0.45 + (0.45 - lum) * 0.9;
+      const lift = function (channel) { return Math.round(channel + (255 - channel) * mix); };
+      r = lift(r); g = lift(g); b = lift(b);
     }
-    return source;
+    return '#' + [r, g, b].map(function (c) { return c.toString(16).padStart(2, '0'); }).join('');
   }
 
   /* ============================== body field ============================== */

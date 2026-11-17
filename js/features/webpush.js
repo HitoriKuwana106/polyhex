@@ -20,7 +20,11 @@
      device that subscribed before keeps using the key it subscribed with. */
   function config() {
     const local = saved();
-    const endpoint = String(local.endpoint || BASE.endpoint || '').trim().replace(/\/+$/, '');
+    let endpoint = String(local.endpoint || BASE.endpoint || '').trim().replace(/\/+$/, '');
+    /* People paste workers.dev without the scheme. A bare host used to be
+       fetched as a path on this site, so /vapidPublicKey answered 404 and the
+       app reported "push-404" as if the Worker were broken. */
+    if (endpoint && !/^https?:\/\//i.test(endpoint)) endpoint = 'https://' + endpoint.replace(/^\/+/, '');
     const publicKey = String(local.publicKey || BASE.publicKey || '').trim();
     return { endpoint: endpoint, publicKey: publicKey, configured: !!endpoint };
   }
