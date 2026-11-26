@@ -162,8 +162,14 @@
 .shortcut:hover { background: var(--accent-soft); border-color: var(--line); color: var(--text); }
 .shortcut .sicon { width: 20px; height: 20px; border-radius: 5px; background: var(--raised); overflow: hidden; display: grid; place-items: center; font: 500 9px var(--font-mono); color: var(--soft); flex: none; }
 .shortcut .sicon img { width: 100%; height: 100%; object-fit: cover; }
-.shortcut .edit-tag { color: var(--muted-2); display: none; }
-.shortcut-cat.editing .edit-tag { display: inline-flex; }
+/* The pencil is always there: it used to wait for an `editing` class that
+   nothing ever set, so a shortcut could be opened but never edited. */
+.shortcut .edit-tag {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 4px;
+  color: var(--muted-2); opacity: .55; transition: .15s; flex: none;
+}
+.shortcut:hover .edit-tag, .shortcut:focus-visible .edit-tag { opacity: 1; color: var(--accent); background: var(--bg-2); }
 .shortcut-cat.editing .shortcut { border-color: var(--line); background: var(--bg-2); }
 
 /* ============================ challenges =========================== */
@@ -625,7 +631,9 @@
 .notes-view-switch button.on { background: var(--accent-tint); color: var(--text); }
 .graph-wrap { position: absolute; inset: 0; display: grid; place-items: center; }
 .graph-svg { width: 100%; height: 100%; display: block; }
-.graph-node { cursor: pointer; }
+.graph-node { cursor: grab; }
+.graph-node:active { cursor: grabbing; }
+.graph-node circle.hit, .graph-node.note circle.hit { fill: transparent; stroke: none; pointer-events: all; }
 .graph-node circle { fill: var(--accent); transition: opacity .15s; }
 .graph-node.note circle { fill: var(--soft); }
 .graph-node text { fill: var(--muted); font: 10px var(--font-ui); pointer-events: none; }
@@ -657,6 +665,7 @@
 .note-format-bar button { min-width: 28px; height: 26px; padding: 0 6px; border-radius: 5px; color: var(--muted); font-size: 11px; display: grid; place-items: center; }
 .note-format-bar button:hover { color: var(--text); background: var(--accent-soft); }
 .note-format-bar button.on { color: var(--accent); background: var(--accent-soft); }
+.note-format-bar button[disabled] { opacity: .32; pointer-events: none; }
 .note-format-bar .sep { width: 1px; height: 16px; background: var(--line); margin: 0 2px; flex: none; }
 .note-body { min-height: 260px; outline: 0; font-size: 14.5px; line-height: 1.75; color: var(--soft); }
 /* A picture in a note can be selected, resized and dragged. */

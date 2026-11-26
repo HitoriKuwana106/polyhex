@@ -702,9 +702,6 @@
         '</div>' +
         '<div class="notes-canvas" id="notes-canvas"></div>' +
         '<div class="notes-bottom" role="toolbar" aria-label="Notes navigation">' +
-          '<button data-notes="undo" id="note-undo" aria-label="Undo" title="Undo" disabled>' + PH.icon('undo') + '</button>' +
-          '<button data-notes="redo" id="note-redo" aria-label="Redo" title="Redo" disabled>' + PH.icon('redo') + '</button>' +
-          '<span class="sep"></span>' +
           '<button data-notes="back" aria-label="Back">' + PH.icon('chevron-left') + '</button>' +
           '<button data-notes="forward" aria-label="Forward">' + PH.icon('chevron-right') + '</button>' +
           '<button data-notes="search" aria-label="Search notes">' + PH.icon('search') + '</button>' +
@@ -889,7 +886,12 @@
       html: PH.editor.markdownToHtml(parsed.body),
       placeholder: 'Write. Use [[double brackets]] to link another note.',
       onChange: function () { scheduleSave(currentPath, parsed.meta.cover || ''); updateWords(); queueSnapshot(); },
+      /* Undo and redo live with the formatting controls, not in the bar under
+         the note, so they sit next to the text they change. */
       extra: '<span class="sep"></span>' +
+        '<button type="button" id="note-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>' + PH.icon('undo', 'ico-sm') + '</button>' +
+        '<button type="button" id="note-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>' + PH.icon('redo', 'ico-sm') + '</button>' +
+        '<span class="sep"></span>' +
         '<button type="button" data-extra="image" title="Add image">' + PH.icon('image', 'ico-sm') + '</button>' +
         '<button type="button" data-extra="link" title="Add link">' + PH.icon('link', 'ico-sm') + '</button>' +
         '<button type="button" data-extra="wiki" title="Link a note">[[' + '</button>',
@@ -937,6 +939,10 @@
       undo: function () { restoreSnapshot(history.index - 1); },
       redo: function () { restoreSnapshot(history.index + 1); },
     };
+    const toolbarUndo = canvas.querySelector('#note-undo');
+    const toolbarRedo = canvas.querySelector('#note-redo');
+    if (toolbarUndo) toolbarUndo.onclick = function () { moduleState.noteHistory.undo(); };
+    if (toolbarRedo) toolbarRedo.onclick = function () { moduleState.noteHistory.redo(); };
     syncHistoryButtons();
     mount.addEventListener('keydown', function (event) {
       if (!(event.ctrlKey || event.metaKey) || String(event.key).toLowerCase() !== 'z') return;
@@ -1780,7 +1786,7 @@
             a.x -= dx * push; a.y -= dy * push;
             b.x += dx * push; b.y += dy * push;
           }
-          const force = (9000 / (dist * dist)) * alpha;
+          const force = (7000 / (dist * dist)) * alpha;
           a.fx -= (dx / dist) * force; a.fy -= (dy / dist) * force;
           b.fx += (dx / dist) * force; b.fy += (dy / dist) * force;
         }
@@ -1791,15 +1797,15 @@
         const target = edge.kind === 'wiki' ? 132 : 80;
         const dx = b.x - a.x, dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const strength = (dist - target) * 0.02 * alpha;
+        const strength = (dist - target) * 0.032 * alpha;
         const fx = (dx / dist) * strength, fy = (dy / dist) * strength;
         a.fx += fx; a.fy += fy;
         b.fx -= fx; b.fy -= fy;
       });
       nodes.forEach(function (node) {
         if (node.pinned) { node.vx = 0; node.vy = 0; return; }
-        node.fx += (cx - node.x) * 0.0007 * alpha;
-        node.fy += (cy - node.y) * 0.0007 * alpha;
+        node.fx += (cx - node.x) * 0.0024 * alpha;
+        node.fy += (cy - node.y) * 0.0024 * alpha;
         node.vx = (node.vx + node.fx) * 0.86;
         node.vy = (node.vy + node.fy) * 0.86;
         /* No box: the canvas is a window on the map, not a cage around it. A
@@ -1835,6 +1841,12 @@
       group.setAttribute('tabindex', '0');
       group.setAttribute('role', 'button');
       group.setAttribute('aria-label', node.label + (node.kind === 'note' ? ' — open note' : ' — open folder'));
+      /* A transparent circle gives the node a finger-sized grab area: the
+         visible dot is small, so dragging it felt like a lucky shot. */
+      const hit = document.createElementNS(NS, 'circle');
+      hit.setAttribute('class', 'hit');
+      hit.setAttribute('r', String(node.radius + 14));
+      group.appendChild(hit);
       const circle = document.createElementNS(NS, 'circle');
       circle.setAttribute('r', String(node.radius));
       circle.setAttribute('opacity', node.kind === 'note' ? '0.92' : '1');
@@ -1881,19 +1893,34 @@
       svg.setAttribute('viewBox', viewBox.x.toFixed(1) + ' ' + viewBox.y.toFixed(1) + ' ' + viewBox.w.toFixed(1) + ' ' + viewBox.h.toFixed(1));
     }
 
+    /* The breathing is a drawing offset, not a position change. It used to be
+       added to node.x/node.y on every frame, which walked every node away from
+       the layout for as long as the graph stayed open. */
+    let visualTime = 0;
+    let motionScale = 1;
+    function wobble(node) {
+      if (!visualTime) return { x: 0, y: 0 };
+      return {
+        x: Math.cos(visualTime * 0.00034 + node.phase) * 1.3 * motionScale,
+        y: Math.sin(visualTime * 0.00029 + node.phase) * 1.3 * motionScale,
+      };
+    }
+
     function paint() {
       links.forEach(function (edge, index) {
         const line = lineEls[index];
         const a = nodeMap.get(edge.from), b = nodeMap.get(edge.to);
         if (!line || !a || !b) return;
-        line.setAttribute('x1', a.x.toFixed(2));
-        line.setAttribute('y1', a.y.toFixed(2));
-        line.setAttribute('x2', b.x.toFixed(2));
-        line.setAttribute('y2', b.y.toFixed(2));
+        const oa = wobble(a), ob = wobble(b);
+        line.setAttribute('x1', (a.x + oa.x).toFixed(2));
+        line.setAttribute('y1', (a.y + oa.y).toFixed(2));
+        line.setAttribute('x2', (b.x + ob.x).toFixed(2));
+        line.setAttribute('y2', (b.y + ob.y).toFixed(2));
       });
       nodes.forEach(function (node) {
         const group = groupEls.get(node.id);
-        if (group) group.setAttribute('transform', 'translate(' + node.x.toFixed(2) + ',' + node.y.toFixed(2) + ')');
+        const offset = wobble(node);
+        if (group) group.setAttribute('transform', 'translate(' + (node.x + offset.x).toFixed(2) + ',' + (node.y + offset.y).toFixed(2) + ')');
       });
     }
 
@@ -2066,6 +2093,7 @@
       group.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
       group.addEventListener('pointerdown', function (event) {
         event.preventDefault();
+        if (svg.setPointerCapture) { try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not capturable */ } }
         group.classList.add('dragging');
         const startPoint = svgPoint(event);
         pointerDrag = {
@@ -2136,6 +2164,13 @@
         x: point.x + pointerDrag.offsetX,
         y: point.y + pointerDrag.offsetY,
       };
+      /* Move it on this event instead of waiting for the next animation frame,
+         so the node sits under the pointer instead of lagging behind it. */
+      grabbed.x = dragPin.x;
+      grabbed.y = dragPin.y;
+      grabbed.vx = 0;
+      grabbed.vy = 0;
+      paint();
       if (pointerDrag.node.kind === 'note' && linkLine) {
         linkLine.style.display = '';
         linkLine.setAttribute('x1', pointerDrag.node.x.toFixed(2));
@@ -2165,6 +2200,9 @@
         drag.node.vx = 0;
         drag.node.vy = 0;
         drag.node.pinned = true;
+        /* Let the rest of the graph settle around the new position instead of
+           staying frozen in the layout it had before the drag. */
+        alpha = Math.max(alpha, 0.45);
       }
       if (drag.node.kind !== 'note') return;
       const targetEl = document.elementFromPoint(event.clientX, event.clientY);
@@ -2212,7 +2250,7 @@
        which left a frozen picture on any device whose OS has animations turned
        off — it now only calms the movement instead of killing it. */
     const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    const motionScale = reduceMotion ? 0.4 : 1;
+    motionScale = reduceMotion ? 0.4 : 1;
     const animate = function (time) {
       if (!document.body.contains(svg)) { raf = null; return; }
       /* One bad frame used to throw straight out of this callback, so the next
@@ -2222,18 +2260,22 @@
         /* While a node is held, the graph holds still with it. Letting the
            force step run under the pointer is what made neighbours creep
            towards the dragged node and then snap back. */
-        if (alpha > 0.02 && !pointerDrag) { step(alpha); alpha *= 0.99; }
+        visualTime = time;
+        /* The force step keeps a small floor on a readable graph: when alpha
+           fell to zero the links stopped pulling, so a node carried off by the
+           old drift left a long straight line behind it forever. */
+        if (!pointerDrag) {
+          const floor = nodes.length <= 60 ? 0.12 : 0.02;
+          if (alpha > 0.02 || floor > 0.02) step(Math.max(alpha, floor));
+          alpha = Math.max(alpha * 0.99, floor);
+        }
         if (dragPin) {
           dragPin.node.x = dragPin.x;
           dragPin.node.y = dragPin.y;
+          dragPin.node.vx = 0;
+          dragPin.node.vy = 0;
         }
-        const drift = time * 0.00034;
         nodes.forEach(function (node) {
-          if ((dragPin && dragPin.node === node) || node.pinned) return;
-          /* The drift is a breath, not a border: it may carry a node past the
-             edge of the visible box and framing brings it back. */
-          node.x += Math.cos(drift + node.phase) * 0.16 * motionScale;
-          node.y += Math.sin(drift * 0.86 + node.phase) * 0.16 * motionScale;
           const circle = circleEls.get(node.id);
           if (circle) {
             const breath = 1 + Math.sin(time * 0.0016 + node.phase) * 0.07 * motionScale;

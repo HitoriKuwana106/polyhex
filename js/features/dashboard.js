@@ -651,7 +651,7 @@
               /* The tile opens the site; the pencil inside it edits the tile. */
               return '<button class="shortcut" data-shortcut-open="' + catIndex + ':' + linkIndex + '" title="Open ' + U.escapeHTML(link.url || '') + '">' +
                 '<span class="sicon">' + iconMarkup(link) + '</span>' + U.escapeHTML(link.name) +
-                '<span class="edit-tag" data-shortcut-edit="' + catIndex + ':' + linkIndex + '" role="button" aria-label="Edit ' + U.escapeHTML(link.name) + '">' + PH.icon('pencil', 'ico-sm') + '</span>' +
+                '<span class="edit-tag" data-shortcut-edit="' + catIndex + ':' + linkIndex + '" role="button" title="Edit or delete ' + U.escapeHTML(link.name) + '" aria-label="Edit ' + U.escapeHTML(link.name) + '">' + PH.icon('pencil', 'ico-sm') + '</span>' +
               '</button>';
             }).join('') + '</div>'
           : '<p class="tiny muted">Empty row. Add the first site.</p>') +
