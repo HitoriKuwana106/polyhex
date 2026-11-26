@@ -702,6 +702,9 @@
         '</div>' +
         '<div class="notes-canvas" id="notes-canvas"></div>' +
         '<div class="notes-bottom" role="toolbar" aria-label="Notes navigation">' +
+          '<button data-notes="undo" id="note-undo" aria-label="Undo" title="Undo" disabled>' + PH.icon('undo') + '</button>' +
+          '<button data-notes="redo" id="note-redo" aria-label="Redo" title="Redo" disabled>' + PH.icon('redo') + '</button>' +
+          '<span class="sep"></span>' +
           '<button data-notes="back" aria-label="Back">' + PH.icon('chevron-left') + '</button>' +
           '<button data-notes="forward" aria-label="Forward">' + PH.icon('chevron-right') + '</button>' +
           '<button data-notes="search" aria-label="Search notes">' + PH.icon('search') + '</button>' +
@@ -718,6 +721,8 @@
     el.querySelectorAll('[data-notes]').forEach(function (btn) {
       const action = btn.dataset.notes;
       btn.onclick = function () {
+        if (action === 'undo') { if (moduleState.noteHistory) moduleState.noteHistory.undo(); return; }
+        if (action === 'redo') { if (moduleState.noteHistory) moduleState.noteHistory.redo(); return; }
         if (action === 'new-note') return newNote();
         if (action === 'capture') return openDraft();
         if (action === 'new-category') return createFolder();
@@ -883,13 +888,61 @@
     const controller = PH.editor.create(mount, {
       html: PH.editor.markdownToHtml(parsed.body),
       placeholder: 'Write. Use [[double brackets]] to link another note.',
-      onChange: function () { scheduleSave(currentPath, parsed.meta.cover || ''); updateWords(); },
+      onChange: function () { scheduleSave(currentPath, parsed.meta.cover || ''); updateWords(); queueSnapshot(); },
       extra: '<span class="sep"></span>' +
         '<button type="button" data-extra="image" title="Add image">' + PH.icon('image', 'ico-sm') + '</button>' +
         '<button type="button" data-extra="link" title="Add link">' + PH.icon('link', 'ico-sm') + '</button>' +
         '<button type="button" data-extra="wiki" title="Link a note">[[' + '</button>',
     });
     moduleState.editor = controller;
+
+    /* Undo and redo for the note body. The browser's own stack dies when the
+       note is reopened and does not know about our saves, so the open note keeps
+       its last 60 versions here. */
+    const history = { stack: [controller.getHtml()], index: 0, timer: null };
+    function syncHistoryButtons() {
+      const undoBtn = document.getElementById('note-undo');
+      const redoBtn = document.getElementById('note-redo');
+      if (undoBtn) undoBtn.disabled = history.index <= 0;
+      if (redoBtn) redoBtn.disabled = history.index >= history.stack.length - 1;
+    }
+    function snapshotHistory() {
+      /* Restoring fires an input event so the note is saved as it now looks;
+         that must not be recorded as a new version, or redo is lost. */
+      if (Date.now() < (history.lockedUntil || 0)) return;
+      const html = controller.getHtml();
+      if (html === history.stack[history.index]) return;
+      history.stack = history.stack.slice(0, history.index + 1);
+      history.stack.push(html);
+      if (history.stack.length > 60) history.stack.shift();
+      history.index = history.stack.length - 1;
+      syncHistoryButtons();
+    }
+    function queueSnapshot() {
+      clearTimeout(history.timer);
+      history.timer = setTimeout(snapshotHistory, 500);
+    }
+    function restoreSnapshot(index) {
+      if (index < 0 || index >= history.stack.length) return;
+      if (!document.body.contains(controller.body)) return;
+      history.index = index;
+      history.lockedUntil = Date.now() + 1200;
+      controller.body.innerHTML = history.stack[index];
+      hydrateImages(canvas);
+      syncHistoryButtons();
+      controller.body.dispatchEvent(new Event('input', { bubbles: true }));
+      controller.body.focus();
+    }
+    moduleState.noteHistory = {
+      undo: function () { restoreSnapshot(history.index - 1); },
+      redo: function () { restoreSnapshot(history.index + 1); },
+    };
+    syncHistoryButtons();
+    mount.addEventListener('keydown', function (event) {
+      if (!(event.ctrlKey || event.metaKey) || String(event.key).toLowerCase() !== 'z') return;
+      event.preventDefault();
+      restoreSnapshot(history.index + (event.shiftKey ? 1 : -1));
+    });
 
     /* A [[wikilink]] is rendered as a span with the target note in data-note.
        Clicking it opens that note; clicking one that has no note yet creates
@@ -944,7 +997,7 @@
             await PH.storage.writeBinary(assetPath, PH.storage.dataURLToBlob(media.dataUrl));
             await PH.storage.writeFile(vaultRoot() + '/assets/.nomedia', '');
           } catch (e) { /* ignore */ }
-          controller.insertHtml('<img alt="' + U.escapeHTML(media.name || 'image') + '" src="' + media.dataUrl + '" data-src="' + assetPath + '">');
+          controller.insertHtml('<img alt="' + U.escapeHTML(media.name || 'image') + '" src="' + media.dataUrl + '" data-src="' + assetPath + '" draggable="true">');
         } else if (kind === 'link') {
           const url = await PH.ui.promptModal({ title: 'Add a link', label: 'URL', placeholder: 'https://example.com', confirmLabel: 'Insert link' });
           if (!url) return;
@@ -965,7 +1018,7 @@
       readingBtn.innerHTML = PH.icon('eye', 'ico-sm') + (moduleState.reading ? 'Edit' : 'Read');
     };
 
-    enableImageEditing(mount, controller);
+    enableImageEditing(mount);
     hydrateImages(canvas);
     updateWords();
     renderRail(path);
@@ -1156,7 +1209,7 @@
   /* Pictures in a note are steerable: tap one to select it, drag its corner to
      resize it, drag the picture itself to move it. The width travels in the
      markdown as "w=NN" so it survives closing and reopening the note. */
-  function enableImageEditing(mount, controller) {
+  function enableImageEditing(mount) {
     const body = mount.querySelector('.journal-body');
     if (!body) return;
     const handle = document.createElement('span');
@@ -1531,7 +1584,6 @@
     } catch (error) { PH.ui.toast('Could not create the folder: ' + error.message, 'err'); }
   }
   /* Older markup and menu entries still call this name. */
-  const createCategory = createFolder;
 
   /* Deleting a note or a folder removes it from the space for good, and every
      piece of state that pointed at it goes with it. */
@@ -1705,6 +1757,7 @@
       node.y = cy + Math.sin(angle) * radius;
       node.vx = 0; node.vy = 0;
       node.fx = 0; node.fy = 0;
+      node.pinned = false;
       node.phase = index * 1.618;
     });
     /* With only a handful of notes, hidden note labels made the graph look
@@ -1744,16 +1797,29 @@
         b.fx -= fx; b.fy -= fy;
       });
       nodes.forEach(function (node) {
+        if (node.pinned) { node.vx = 0; node.vy = 0; return; }
         node.fx += (cx - node.x) * 0.0007 * alpha;
         node.fy += (cy - node.y) * 0.0007 * alpha;
         node.vx = (node.vx + node.fx) * 0.86;
         node.vy = (node.vy + node.fy) * 0.86;
-        node.x = U.clamp(node.x + node.vx, node.radius + 26, width - node.radius - 26);
-        node.y = U.clamp(node.y + node.vy, node.radius + 26, height - node.radius - 26);
+        /* No box: the canvas is a window on the map, not a cage around it. A
+           node pushed past the edge is simply outside the current viewBox, and
+           framing again brings it back. */
+        node.x += node.vx;
+        node.y += node.vy;
       });
     }
 
     const NS = 'http://www.w3.org/2000/svg';
+    function addWikiEdge(from, to) {
+      if (links.some(function (edge) { return edge.from === from && edge.to === to; })) return;
+      links.push({ from: from, to: to, kind: 'wiki' });
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('class', 'graph-edge wiki');
+      svg.appendChild(line);
+      lineEls.push(line);
+      paint();
+    }
     const lineEls = links.map(function (edge) {
       const line = document.createElementNS(NS, 'line');
       line.setAttribute('class', 'graph-edge' + (edge.kind === 'wiki' ? ' wiki' : ''));
@@ -2067,8 +2133,8 @@
       const grabbed = pointerDrag.node;
       dragPin = {
         node: grabbed,
-        x: U.clamp(point.x + pointerDrag.offsetX, grabbed.radius + 22, width - grabbed.radius - 22),
-        y: U.clamp(point.y + pointerDrag.offsetY, grabbed.radius + 22, height - grabbed.radius - 22),
+        x: point.x + pointerDrag.offsetX,
+        y: point.y + pointerDrag.offsetY,
       };
       if (pointerDrag.node.kind === 'note' && linkLine) {
         linkLine.style.display = '';
@@ -2082,6 +2148,7 @@
     async function onPointerUp(event) {
       if (!pointerDrag) return;
       const drag = pointerDrag;
+      const drop = dragPin ? { x: dragPin.x, y: dragPin.y } : null;
       pointerDrag = null;
       dragPin = null;
       const group = groupEls.get(drag.node.id);
@@ -2090,6 +2157,15 @@
       /* Only a tap needs the click guard; after a drag the next tap must work. */
       suppressClick = !drag.moved;
       if (!drag.moved) { activateNode(drag.node); return; }
+      /* Where a node is dropped is where it stays: it is pinned instead of
+         floating off again on the next frame. */
+      if (drop) {
+        drag.node.x = drop.x;
+        drag.node.y = drop.y;
+        drag.node.vx = 0;
+        drag.node.vy = 0;
+        drag.node.pinned = true;
+      }
       if (drag.node.kind !== 'note') return;
       const targetEl = document.elementFromPoint(event.clientX, event.clientY);
       const hit = targetEl && targetEl.closest ? targetEl.closest('[data-node]') : null;
@@ -2100,8 +2176,9 @@
         const raw = await PH.storage.readFile(drag.node.path);
         const link = raw.trimEnd() + '\n\n[[' + target.label + ']]\n';
         await PH.storage.writeFile(drag.node.path, link);
-        await loadTree();
-        renderGraph();
+        /* Only the new edge is drawn. Re-rendering the whole graph after every
+           link reset every node, which is why drags felt like they did nothing. */
+        addWikiEdge(drag.node.id, target.id);
         PH.ui.toast('Linked ' + drag.node.label + ' → ' + target.label, 'ok');
       } catch (error) { PH.ui.toast('Could not write the link.', 'err'); }
     }
@@ -2142,16 +2219,21 @@
          frame was never requested and every node stopped dead at once. The loop
          now reports the fault and keeps going. */
       try {
-        if (alpha > 0.02) { step(alpha); alpha *= 0.99; }
+        /* While a node is held, the graph holds still with it. Letting the
+           force step run under the pointer is what made neighbours creep
+           towards the dragged node and then snap back. */
+        if (alpha > 0.02 && !pointerDrag) { step(alpha); alpha *= 0.99; }
         if (dragPin) {
           dragPin.node.x = dragPin.x;
           dragPin.node.y = dragPin.y;
         }
         const drift = time * 0.00034;
         nodes.forEach(function (node) {
-          if (dragPin && dragPin.node === node) return;
-          node.x = U.clamp(node.x + Math.cos(drift + node.phase) * 0.16 * motionScale, node.radius + 22, width - node.radius - 22);
-          node.y = U.clamp(node.y + Math.sin(drift * 0.86 + node.phase) * 0.16 * motionScale, node.radius + 22, height - node.radius - 22);
+          if ((dragPin && dragPin.node === node) || node.pinned) return;
+          /* The drift is a breath, not a border: it may carry a node past the
+             edge of the visible box and framing brings it back. */
+          node.x += Math.cos(drift + node.phase) * 0.16 * motionScale;
+          node.y += Math.sin(drift * 0.86 + node.phase) * 0.16 * motionScale;
           const circle = circleEls.get(node.id);
           if (circle) {
             const breath = 1 + Math.sin(time * 0.0016 + node.phase) * 0.07 * motionScale;

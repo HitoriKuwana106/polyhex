@@ -142,6 +142,15 @@
       }
       const itemBackground = item && item.background && item.background.kind ? item.background : null;
       const bgKind = itemBackground ? itemBackground.kind : 'inherit';
+      /* Name what is already set. The editor used to show a bare file input, so
+         a quote with a picture looked identical to one without. */
+      const draft = rowDrafts[index];
+      const imageName = draft.pendingImage
+        ? draft.pendingImage.name
+        : ((PH.media.get(draft.imageId) || {}).name || '');
+      const bgName = draft.pendingBackground
+        ? draft.pendingBackground.name
+        : (itemBackground && itemBackground.kind === 'image' ? ((PH.media.get(itemBackground.value) || {}).name || '') : '');
       return '<div class="quote-edit-row" data-quote-row="' + index + '">' +
         '<div class="quote-row-head"><span class="eyebrow">Quote ' + (index + 1) + '</span>' +
           (item ? '<button type="button" class="link-btn" data-remove-quote="' + index + '">' + PH.icon('trash', 'ico-sm') + 'Remove</button>' : '') + '</div>' +
@@ -152,7 +161,8 @@
         '</div>' +
         '<details class="quote-row-assets"><summary>Image and background for this quote</summary>' +
           '<div class="quote-asset-grid">' +
-            '<div class="field"><label>Quote image</label><input type="file" accept="image/*" class="input q-image" style="padding:7px"></div>' +
+            '<div class="field"><label>Quote image</label><input type="file" accept="image/*" class="input q-image" style="padding:7px">' +
+              '<p class="hint q-image-name">' + (imageName ? 'Current: ' + U.escapeHTML(imageName) : 'No image set for this quote') + '</p></div>' +
             '<div class="field"><label>Framing</label><button type="button" class="btn sm outline image-crop-action" data-crop-row="' + index + '">' + PH.icon('crop', 'ico-sm') + 'Adjust image area</button></div>' +
           '</div>' +
           '<div class="quote-asset-grid">' +
@@ -163,7 +173,8 @@
               '<option value="image"' + (bgKind === 'image' ? ' selected' : '') + '>Image</option>' +
             '</select></div></div>' +
             '<div class="field"><label>Colour / image</label><div class="flex"><input type="color" class="q-bg-color" value="' + U.escapeHTML(itemBackground && itemBackground.kind === 'color' ? itemBackground.value : '#141221') + '">' +
-              '<input type="file" accept="image/*" class="input q-bg-file" style="padding:7px"></div></div>' +
+              '<input type="file" accept="image/*" class="input q-bg-file" style="padding:7px"></div>' +
+              '<p class="hint q-bg-name">' + (bgKind === 'image' ? (bgName ? 'Current background: ' + U.escapeHTML(bgName) : 'Choose a background image') : 'Background comes from the banner unless set here') + '</p></div>' +
           '</div>' +
           '<button type="button" class="btn sm outline" data-crop-row-bg="' + index + '">' + PH.icon('crop', 'ico-sm') + 'Adjust background area</button>' +
         '</details>' +
@@ -235,10 +246,14 @@
             const file = event.target.files[0];
             if (!file) return;
             filePreview(file).then(function (preview) { draft.portraitPreview = preview; draft.pendingImage = file; });
+            const label = row.querySelector('.q-image-name');
+            if (label) label.textContent = 'Selected: ' + file.name;
           } else if (event.target.classList.contains('q-bg-file')) {
             const file = event.target.files[0];
             if (!file) return;
             filePreview(file).then(function (preview) { draft.backgroundPreview = preview; draft.pendingBackground = file; });
+            const label = row.querySelector('.q-bg-name');
+            if (label) label.textContent = 'Selected background: ' + file.name;
           } else if (event.target.classList.contains('q-bg-color')) {
             draft.background = { kind: 'color', value: event.target.value };
           }

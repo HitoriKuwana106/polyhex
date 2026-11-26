@@ -11,7 +11,14 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
   background: var(--card);
 }
-.quote-hero.has-bg::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(8, 7, 12, .25), rgba(8, 7, 12, .82) 58%, rgba(8, 7, 12, .94)); }
+.quote-hero.has-bg::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(8, 7, 12, .35), rgba(8, 7, 12, .82) 58%, rgba(8, 7, 12, .94)); }
+/* A quote photo is dark by design, so the words on it cannot follow the light
+   theme's near-black text colour — that is why a quote over an image read as an
+   empty card with only the accent word visible. */
+.quote-hero.has-bg .quote-body blockquote, .quote-hero.quote-style-image .quote-body blockquote { color: #f7f4ff; }
+.quote-hero.has-bg .quote-byline, .quote-hero.quote-style-image .quote-byline { color: rgba(247, 244, 255, .78); }
+.quote-hero.has-bg .quote-byline::before, .quote-hero.quote-style-image .quote-byline::before { background: rgba(247, 244, 255, .4); }
+.quote-hero.has-bg .quote-body blockquote em, .quote-hero.quote-style-image .quote-body blockquote em { color: color-mix(in srgb, var(--accent) 62%, #fff); }
 .quote-background-image { position: absolute; inset: 0; z-index: 0; background-size: cover; background-repeat: no-repeat; transform-origin: center; pointer-events: none; }
 .quote-figure { position: relative; z-index: 2; display: grid; place-items: center; padding: 18px; min-height: 196px; }
 .quote-hex {
@@ -636,6 +643,7 @@
 }
 .notes-bottom button { width: 32px; height: 30px; display: grid; place-items: center; color: var(--muted); border-radius: 6px; }
 .notes-bottom button:hover { color: var(--text); background: var(--accent-soft); }
+.notes-bottom button[disabled] { opacity: .32; pointer-events: none; }
 .notes-bottom .tab-count { font: 500 11px var(--font-mono); color: var(--accent); border: 1px solid var(--accent-line); border-radius: 5px; padding: 2px 6px; margin-left: 2px; }
 .notes-bottom .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
 
@@ -798,6 +806,18 @@
   box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
   animation: panel-in .28s ease-out;
 }
+/* These panels float over the dark 3D scene, so their text keeps the dark-surface
+   palette even when the rest of the app is in the light theme. Without this the
+   hobby names were near-black on near-black once the panel opened. */
+.zone-panel, .hotspot-card {
+  color: #f3f0fa;
+  --text: #f3f0fa; --soft: #dcd7ea; --muted: #aba6bf; --muted-2: #8d88a2;
+  --line: rgba(255, 255, 255, .12); --line-2: rgba(255, 255, 255, .2);
+  --card: #131120; --card-2: #171524; --raised: #1d1a2b;
+}
+/* On the light theme the charts sat on a dark panel at full white/green and read
+   as a glow. The UI keeps its brightness; only these in-scene charts dim. */
+html[data-mode="light"] .zone-panel .chart, html[data-mode="light"] .hotspot-card .chart { opacity: .72; filter: brightness(.82) saturate(.9); }
 .zone-panel .zp-body { display: flex; flex-direction: column; gap: 8px; padding: 16px; min-width: 0; width: 100%; }
 .zone-panel .zm-head { display: flex; align-items: center; gap: 8px; }
 .zone-panel h3 { font: 400 21px var(--font-display); }
@@ -944,7 +964,10 @@
   .day-modal-grid { grid-template-columns: 1fr; }
   .analysis-block { grid-template-columns: 1fr; }
   .notes-shell, .notes-shell.collapsed { grid-template-columns: 1fr; height: calc(100dvh - 60px - env(safe-area-inset-bottom)); }
-  .notes-side { position: absolute; z-index: 20; height: 100%; width: 84%; max-width: 300px; transform: translateX(-102%); transition: transform .2s; box-shadow: 20px 0 50px rgba(0, 0, 0, .4); }
+  /* The rail is off-canvas most of the time; a shadow on it bled a dark band
+     down the left edge of the notes canvas. Only an open rail casts one. */
+  .notes-side { position: absolute; z-index: 20; height: 100%; width: 84%; max-width: 300px; transform: translateX(-102%); transition: transform .2s; box-shadow: none; }
+  .notes-shell.side-open .notes-side { box-shadow: 20px 0 50px rgba(0, 0, 0, .4); }
   .notes-shell.side-open .notes-side { transform: none; }
   .notes-side-collapse { display: none; }
   .note-editor { padding: 18px 18px 100px; }

@@ -17,7 +17,7 @@
     const raw = String(text == null ? '' : text).replace(/!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"([^"]*)")?\s*\)/g, function (m, alt, angled, plain, title) {
       const src = angled || plain || '';
       const size = title ? /(?:^|\s)w=(\d+)/.exec(title) : null;
-      slots.push('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '" data-src="' + escapeHtml(src) + '"' +
+      slots.push('<img alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '" data-src="' + escapeHtml(src) + '" draggable="true"' +
         (size ? ' data-width="' + size[1] + '" style="width:' + size[1] + 'px"' : '') + '>');
       return '\u0000' + (slots.length - 1) + '\u0000';
     });

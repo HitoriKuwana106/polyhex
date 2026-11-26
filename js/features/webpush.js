@@ -52,13 +52,20 @@
     const cfg = config();
     if (cfg.publicKey) return cfg.publicKey;
     if (!cfg.endpoint) throw new Error('not-configured');
-    const response = await fetch(cfg.endpoint + '/vapidPublicKey', { method: 'GET', headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error('key-' + response.status);
-    const data = await response.json();
-    const key = String((data && data.publicKey) || '').trim();
-    if (!key) throw new Error('key-missing');
-    saveConfig({ publicKey: key });
-    return key;
+    /* The Worker in this repo publishes /key; earlier deployments used
+       /vapidPublicKey. Try both instead of failing on one. */
+    let lastStatus = 0;
+    for (const path of ['/key', '/vapidPublicKey']) {
+      const response = await fetch(cfg.endpoint + path, { method: 'GET', headers: { Accept: 'application/json' } });
+      lastStatus = response.status;
+      if (!response.ok) continue;
+      const data = await response.json().catch(function () { return null; });
+      const key = String((data && (data.publicKey || data.key)) || '').trim();
+      if (!key) continue;
+      saveConfig({ publicKey: key });
+      return key;
+    }
+    throw new Error('key-' + (lastStatus || 'missing'));
   }
 
   async function registration() {
@@ -126,6 +133,21 @@
     return out;
   }
 
+  /* The Worker stores one record per device: the subscription, who it belongs
+     to and the next few reminders. Sending the bare subscription (what this did
+     before) was rejected as invalid, so nothing was ever scheduled and the phone
+     only spoke while a tab was open. */
+  async function upload(subscription) {
+    const body = { subscription: subscription.toJSON(), profile: profileInfo(), schedule: schedule() };
+    try {
+      return await post('/subscribe', body);
+    } catch (error) {
+      if (error.status !== 400) throw error;
+      /* A Worker deployed before the schedule landed still takes the flat shape. */
+      return post('/subscribe', subscription.toJSON());
+    }
+  }
+
   async function enable() {
     const cfg = config();
     if (!cfg.configured) throw new Error('not-configured');
@@ -145,7 +167,7 @@
         applicationServerKey: keyBytes(key),
       });
     }
-    await post('/subscribe', subscription.toJSON());
+    await upload(subscription);
     return subscription;
   }
 
@@ -165,7 +187,7 @@
     const subscription = await current();
     if (!subscription) return false;
     try {
-      await post('/subscribe', subscription.toJSON());
+      await upload(subscription);
       return true;
     } catch (e) { return false; }
   }
@@ -173,11 +195,16 @@
   async function test() {
     const subscription = await current();
     if (!subscription) throw new Error('not-subscribed');
-    return post('/send', {
-      title: 'PolyHex',
-      body: 'Background push is connected.',
-      data: { url: '#/home' },
-    });
+    try {
+      return await post('/send', {
+        title: 'PolyHex',
+        body: 'Background push is connected.',
+        data: { url: '#/home' },
+      });
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      return post('/test', { endpoint: subscription.endpoint });
+    }
   }
 
   async function status() {
@@ -215,8 +242,11 @@
     status: status,
   };
 
+  /* Re-upload the schedule while the app is open so tomorrow's reminders are
+     already on the Worker when the tab closes. */
   document.addEventListener('DOMContentLoaded', function () {
     if (!config().configured) return;
     setTimeout(function () { sync(); }, 15000);
+    setInterval(function () { sync(); }, 30 * 60 * 1000);
   });
 })();

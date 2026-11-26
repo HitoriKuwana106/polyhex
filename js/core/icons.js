@@ -22,6 +22,8 @@
     close: '<path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8"/>',
     'arrow-right': '<path d="M4 12h15"/><path d="M13 6l6 6-6 6"/>',
     'arrow-left': '<path d="M20 12H5"/><path d="M11 6l-6 6 6 6"/>',
+    undo: '<path d="M9 7 4.5 11.5 9 16"/><path d="M4.5 11.5H14a5 5 0 0 1 0 10h-2"/>',
+    redo: '<path d="M15 7l4.5 4.5L15 16"/><path d="M19.5 11.5H10a5 5 0 0 0 0 10h2"/>',
     'arrow-up-right': '<path d="M7 17 17.4 6.6"/><path d="M8.4 6.6h9v9"/>',
     'chevron-down': '<path d="M6.5 9.3 12 14.8l5.5-5.5"/>',
     'chevron-right': '<path d="M9.3 6.5 14.8 12l-5.5 5.5"/>',

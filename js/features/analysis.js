@@ -267,18 +267,23 @@
     const points = [];
     const now = new Date();
     if (consistencyRange === 'yearly') {
+      /* Only years that actually carry a score. A vault created today used to
+         draw 2022–2025 as four flat zeros; the current year is always kept so
+         the row grows by itself when the calendar turns over. */
+      const currentYear = now.getFullYear();
       for (let i = 4; i >= 0; i--) {
-        const year = now.getFullYear() - i;
+        const year = currentYear - i;
         let total = 0, days = 0;
         for (let m = 0; m < 12; m++) {
-          if (year === now.getFullYear() && m > now.getMonth()) break;
+          if (year === currentYear && m > now.getMonth()) break;
           const daysInMonth = new Date(year, m + 1, 0).getDate();
-          const elapsed = year === now.getFullYear() && m === now.getMonth() ? now.getDate() : daysInMonth;
+          const elapsed = year === currentYear && m === now.getMonth() ? now.getDate() : daysInMonth;
           for (let d = 1; d <= elapsed; d++) {
             total += sectionDailyConsistency(U.dateKey(new Date(year, m, d)), section);
             days += 1;
           }
         }
+        if (!total && year !== currentYear) continue;
         points.push({ label: String(year), value: days ? Math.round(total / days) : 0 });
       }
     } else if (consistencyRange === 'monthly') {
@@ -302,13 +307,13 @@
   function consistencyCard(section) {
     const points = consistencyPoints(section);
     return '<section class="an-card card" data-card="consistency">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('target') + '</span><span class="card-title">Daily consistency</span>' +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('target') + '</span><span class="card-title">Consistency</span>' +
         '<div class="card-actions"><div class="seg" role="group" aria-label="Consistency range">' +
           ['daily', 'monthly', 'yearly'].map(function (range) {
             return '<button data-range="' + range + '" class="' + (consistencyRange === range ? 'on' : '') + '">' + range.charAt(0).toUpperCase() + range.slice(1) + '</button>';
           }).join('') +
         '</div></div></div>' +
-      PH.charts.line({ data: points, height: 168, max: 100, suffix: '%', label: 'Daily consistency' }) +
+      PH.charts.line({ data: points, height: 168, max: 100, suffix: '%', label: 'Consistency' }) +
       '<p class="tiny muted mt-2">Same score everywhere: tasks 70 · journal or notes 20 · streak 10.</p>' +
     '</section>';
   }
@@ -528,19 +533,25 @@
     return charts[section] || 'spider';
   }
 
+  /* The charts answer “how much time does each hobby get”, not “how often was
+     it ticked”. Scoring by completions drew 3 hours at the gym and 30 minutes
+     of boxing at the same size; the value is the hours themselves now. */
   function categoryChartData(section) {
     return categoriesFor(section).map(function (category) {
-      return { label: category.name, value: categoryScore(category.id), color: category.color };
+      const hours = Math.round(((PH.scoring.categoryTime(category.id) || 0) / 3600) * 10) / 10;
+      return { label: category.name, value: hours, color: category.color };
     });
   }
 
   function chartForSection(section, type, size) {
     const data = categoryChartData(section);
     if (!data.length) return '<p class="tiny muted" style="padding:14px 0">No categories yet.</p>';
-    if (type === 'bar') return PH.charts.bar({ data: data, height: 92, max: 100, barWidth: 15, label: section + ' categories' });
-    if (type === 'pie') return '<div style="display:grid;place-items:center">' + PH.charts.donut({ data: data, size: 88, thickness: 13, center: String(Math.round(data.reduce(function (s, d) { return s + d.value; }, 0) / data.length)) + '%', centerSub: 'avg', label: 'Category share' }) + '</div>';
-    if (type === 'ring') return '<div style="display:grid;place-items:center">' + PH.charts.ring({ value: Math.round(data.reduce(function (s, d) { return s + d.value; }, 0) / data.length), size: 82, thickness: 8, color: 'var(--accent)', caption: 'avg', label: 'Average category' }) + '</div>';
-    return PH.charts.spider({ axes: data, size: 96, label: section + ' categories' });
+    const maxHours = Math.max(0, Math.max.apply(null, data.map(function (d) { return d.value; }).concat([0])));
+    const totalHours = data.reduce(function (sum, d) { return sum + d.value; }, 0);
+    if (type === 'bar') return PH.charts.bar({ data: data, height: 92, max: Math.max(1, maxHours), barWidth: 15, suffix: 'h', label: section + ' hours' });
+    if (type === 'pie') return '<div style="display:grid;place-items:center">' + PH.charts.donut({ data: data, size: 88, thickness: 13, center: Math.round(totalHours) + 'h', centerSub: 'total', label: 'Hours by hobby' }) + '</div>';
+    if (type === 'ring') return '<div style="display:grid;place-items:center">' + PH.charts.donut({ data: data, size: 82, thickness: 12, center: Math.round(totalHours) + 'h', centerSub: 'total', label: 'Hours by hobby' }) + '</div>';
+    return PH.charts.spider({ axes: data, size: 96, max: Math.max(1, maxHours), label: section + ' hours' });
   }
 
   function openZone(section, sceneContainer) {
