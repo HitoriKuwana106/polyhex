@@ -680,9 +680,32 @@
   function registerWorker() {
     if (!('serviceWorker' in navigator)) return;
     if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-    navigator.serviceWorker.register('sw.js').catch(function (error) {
-      console.warn('[polyhex] offline shell unavailable', error);
+    /* A page that already had a worker is being updated, not installed for the
+       first time; only that case is worth a reload. */
+    const updating = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!updating || reloaded) return;
+      reloaded = true;
+      location.reload();
     });
+    /* updateViaCache: 'none' stops the browser answering the sw.js check from
+       its own HTTP cache, which is why a phone could sit on an old build for
+       a day after a deployment. */
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(function (registration) {
+        const check = function () {
+          registration.update().catch(function () { /* offline */ });
+        };
+        check();
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') check();
+        });
+        setInterval(check, 15 * 60 * 1000);
+      })
+      .catch(function (error) {
+        console.warn('[polyhex] offline shell unavailable', error);
+      });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
