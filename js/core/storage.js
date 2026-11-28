@@ -185,6 +185,32 @@
     return dir.getFileHandle(name, { create: !!create });
   }
 
+  /* A name means either a file or a folder here, and the two need different
+     removal calls: recursive removal on a file is a TypeError for the browser.
+     Returns null when nothing of that name is there. */
+  async function kindAt(dir, name) {
+    try { await dir.getFileHandle(name, { create: false }); return 'file'; } catch (e) { /* maybe a folder */ }
+    try { await dir.getDirectoryHandle(name, { create: false }); return 'directory'; } catch (e) { /* missing */ }
+    return null;
+  }
+
+  /* Deleting something that is already gone is the result the caller asked
+     for, not a failure: a space whose folder was created in a storage that is
+     no longer open must still be removable from the list. */
+  async function removeEntryGently(dir, name, kind) {
+    const attempts = kind === 'directory' ? [{ recursive: true }, {}] : [{}, { recursive: true }];
+    let last = null;
+    for (const options of attempts) {
+      try { await dir.removeEntry(name, options); return; }
+      catch (error) {
+        if (error && error.name === 'NotFoundError') return;
+        last = error;
+        if (!error || error.name !== 'TypeMismatchError') throw error;
+      }
+    }
+    throw last;
+  }
+
   const fsa = {
     readDir: async function (path) {
       const root = await rootHandle();
@@ -220,8 +246,16 @@
       const root = await rootHandle();
       const list = parts(path);
       const name = list.pop();
-      const dir = await dirAt(root, list.join('/'), false);
-      await dir.removeEntry(name, { recursive: true });
+      if (!name) throw new Error('The workspace root itself is never deleted.');
+      let dir;
+      try { dir = await dirAt(root, list.join('/'), false); }
+      catch (error) {
+        if (error && error.name === 'NotFoundError') return;
+        throw error;
+      }
+      const kind = await kindAt(dir, name);
+      if (!kind) return;
+      await removeEntryGently(dir, name, kind);
     },
     stat: async function (path) {
       const root = await rootHandle();
@@ -230,9 +264,7 @@
       if (!name) return 'directory';
       let dir;
       try { dir = await dirAt(root, list.join('/'), false); } catch (e) { return null; }
-      try { await dir.getFileHandle(name, { create: false }); return 'file'; } catch (e) { /* not a file */ }
-      try { await dir.getDirectoryHandle(name, { create: false }); return 'directory'; } catch (e) { /* not a folder */ }
-      return null;
+      return kindAt(dir, name);
     },
     mkdir: async function (path) {
       const root = await rootHandle();
