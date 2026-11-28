@@ -101,6 +101,17 @@
       row.weeks += 1;
       map.set(key, row);
     });
+    /* A daily routine is the same habit without a challenge behind it, so it
+       belongs in this list too — that is where a habit is added, edited and
+       removed. Routines carry no hours, so their hours column stays empty. */
+    (PH.state.routines || []).forEach(function (routine) {
+      const category = PH.store.categoryById(routine.categoryId);
+      const rowSection = routine.section || (category && category.section) || 'mind';
+      if (rowSection !== section) return;
+      const key = String(routine.name).toLowerCase();
+      if (map.has(key)) return;
+      map.set(key, { name: routine.name, seconds: 0, weeks: 0, category: category ? category.name : '', source: 'routine' });
+    });
     return Array.from(map.values()).sort(function (a, b) { return b.seconds - a.seconds; });
   }
 
@@ -114,8 +125,9 @@
             rows.map(function (row) {
               const name = U.escapeHTML(row.name);
               return '<tr><td><span class="hrow-title">' + name + '</span>' +
-                  (row.category ? '<span class="cat">' + U.escapeHTML(row.category) + '</span>' : '') + '</td>' +
-                '<td>' + U.hours(row.seconds) + '</td>' +
+                  (row.category ? '<span class="cat">' + U.escapeHTML(row.category) + '</span>' : '') +
+                  (row.source === 'routine' ? '<span class="cat">Routine</span>' : '') + '</td>' +
+                '<td>' + (row.source === 'routine' && !row.seconds ? '—' : U.hours(row.seconds)) + '</td>' +
                 '<td class="h-row-actions"><button class="link-btn" data-rename-habit="' + name + '" aria-label="Edit ' + name + '">Edit</button>' +
                   '<button class="link-btn danger" data-remove-habit="' + name + '" aria-label="Delete ' + name + '">Delete</button></td></tr>';
             }).join('') + '</tbody></table>'

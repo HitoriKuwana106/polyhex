@@ -153,12 +153,19 @@
 .shortcut-cat-head h3 { font: 500 10px var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .shortcut-cat-head .count { font: 400 10px var(--font-mono); color: var(--muted-2); }
 .shortcut-cat-head .actions { margin-left: auto; display: flex; gap: 2px; }
-.shortcut-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-.shortcut {
-  display: flex; align-items: center; gap: 7px; flex: none;
-  padding: 6px 9px 6px 6px; border-radius: 7px; border: 1px solid transparent;
-  color: var(--soft); font-size: 12px; transition: .15s;
+/* A wrapped grid instead of one long scrolling row: the row stretched its
+   tiles apart unevenly and its horizontal scrollbar drew a grey line under
+   them. Columns are equal, so the spacing is the same everywhere. */
+.shortcut-row {
+  display: grid; gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
 }
+.shortcut {
+  display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%;
+  padding: 6px 9px 6px 6px; border-radius: 7px; border: 1px solid transparent;
+  color: var(--soft); font-size: 12px; text-align: left; transition: .15s;
+}
+.shortcut .sname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shortcut:hover { background: var(--accent-soft); border-color: var(--line); color: var(--text); }
 .shortcut .sicon { width: 20px; height: 20px; border-radius: 5px; background: var(--raised); overflow: hidden; display: grid; place-items: center; font: 500 9px var(--font-mono); color: var(--soft); flex: none; }
 .shortcut .sicon img { width: 100%; height: 100%; object-fit: cover; }
@@ -202,7 +209,9 @@
 .routine-item.done .rcheck { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .routine-item.done .rlabel { color: var(--muted); text-decoration: line-through; }
 .routine-item .rlabel { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.routine-item .rsection { font: 500 9px var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted-2); }
+.routine-item .rsection { font: 500 9px var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted-2); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routine-item .rcheck.locked { color: var(--muted-2); border-style: dashed; background: transparent; }
+.routine-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
 .routine-disabled { padding: 10px 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 7px; }
 .routine-edit { color: var(--muted-2); }
 .routine-edit:hover { color: var(--text); }

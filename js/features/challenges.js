@@ -773,9 +773,25 @@
   function routinePanel() {
     const today = U.todayKey();
     const dow = U.parseKey(today).getDay();
-    const routines = PH.state.routines.filter(function (r) { return (r.days || []).indexOf(dow) !== -1; });
+    const all = PH.state.routines || [];
+    const routines = all.filter(function (r) { return (r.days || []).indexOf(dow) !== -1; });
     const done = PH.state.routineDone[today] || [];
     const challengeRunning = PH.store.activeChallenges().some(function (c) { return c.status === 'active' || c.status === 'overdue'; });
+    /* Ticking is what a running challenge takes over. Adding, editing and
+       removing a routine is always the user's call, so those stay live. */
+    const row = function (r) {
+      const isDone = done.indexOf(r.id) !== -1;
+      const category = PH.store.categoryById(r.categoryId);
+      return '<div class="routine-item ' + (isDone ? 'done' : '') + '">' +
+        (challengeRunning
+          ? '<span class="rcheck locked" aria-hidden="true">' + PH.icon('lock', 'ico-sm') + '</span>'
+          : '<button class="rcheck" data-routine-tick="' + r.id + '" aria-label="' + (isDone ? 'Untick' : 'Tick') + ' ' + U.escapeHTML(r.name) + '" aria-pressed="' + isDone + '">' + PH.icon('check', 'ico-sm') + '</button>') +
+        '<span class="rlabel">' + U.escapeHTML(r.name) + '</span>' +
+        '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + '</span>' +
+        '<button type="button" class="routine-edit" data-edit-routine="' + r.id + '" aria-label="Edit ' + U.escapeHTML(r.name) + '">' + PH.icon('pencil', 'ico-sm') + '</button>' +
+        '<button type="button" class="routine-edit" data-del-routine="' + r.id + '" aria-label="Delete ' + U.escapeHTML(r.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>' +
+      '</div>';
+    };
     return '<details class="routine-panel" open>' +
       '<summary>' + PH.icon('journal') + 'Today’s routine' +
         '<span class="tiny muted" style="margin-left:8px">' + routines.length + ' scheduled</span>' +
@@ -784,16 +800,16 @@
       '<div class="routine-body">' +
         (challengeRunning
           ? '<div class="routine-disabled">' + PH.icon('lock', 'ico-sm') + 'Current challenge is ongoing — challenge tasks count instead.</div>'
-          : routines.length
-            ? '<div class="routine-list">' + routines.map(function (r) {
-                const isDone = done.indexOf(r.id) !== -1;
-                return '<div class="routine-item ' + (isDone ? 'done' : '') + '">' +
-                  '<button class="rcheck" data-routine-tick="' + r.id + '" aria-label="' + (isDone ? 'Untick' : 'Tick') + ' ' + U.escapeHTML(r.name) + '" aria-pressed="' + isDone + '">' + PH.icon('check', 'ico-sm') + '</button>' +
-                  '<span class="rlabel">' + U.escapeHTML(r.name) + '</span>' +
-                  '<span class="rsection">' + PH.store.SECTION_LABELS[r.section] + '</span>' +
-                '</div>';
-              }).join('') + '</div>'
-            : '<p class="tiny muted">No routine for today. Add one below, or a challenge to take over.</p>') +
+          : '') +
+        (routines.length
+          ? '<div class="routine-list">' + routines.map(row).join('') + '</div>'
+          : '<p class="tiny muted">No routine for today. Add one below, or a challenge to take over.</p>') +
+        '<div class="routine-foot">' +
+          '<button type="button" class="btn sm outline" data-add-routine>' + PH.icon('plus', 'ico-sm') + 'Add routine</button>' +
+          (all.length > routines.length
+            ? '<span class="tiny muted">' + all.length + ' routine' + (all.length === 1 ? '' : 's') + ' in total, on other days</span>'
+            : '') +
+        '</div>' +
       '</div>' +
     '</details>';
   }
@@ -923,6 +939,23 @@
     });
     el.querySelectorAll('[data-open-challenge]').forEach(function (btn) {
       btn.onclick = function () { PH.go('challenge/' + btn.dataset.openChallenge); };
+    });
+    el.querySelectorAll('[data-edit-routine]').forEach(function (btn) {
+      btn.onclick = guard(function () {
+        const routine = PH.state.routines.find(function (r) { return r.id === btn.dataset.editRoutine; });
+        if (routine) openRoutineModal(routine);
+      });
+    });
+    el.querySelectorAll('[data-del-routine]').forEach(function (btn) {
+      btn.onclick = guard(async function () {
+        const routine = PH.state.routines.find(function (r) { return r.id === btn.dataset.delRoutine; });
+        if (!routine) return;
+        if (!(await PH.ui.confirm({ title: 'Delete “' + routine.name + '”?', message: 'Its ticks stay in the calendar history. The habit leaves your routines and habits list.', confirmLabel: 'Delete routine', danger: true }))) return;
+        PH.state.routines = PH.state.routines.filter(function (r) { return r.id !== routine.id; });
+        PH.store.commit();
+        PH.refresh();
+        PH.ui.toast('Routine deleted', 'ok');
+      });
     });
     el.querySelectorAll('[data-routine-tick]').forEach(function (btn) {
       btn.onclick = guard(function () {

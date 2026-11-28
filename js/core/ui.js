@@ -351,6 +351,15 @@
      blocks both private storage and the fallback store. No picker required. */
   function storageBanner() {
     const st = PH.storage.state();
+    /* The folder is still remembered but the browser would not hand it back this
+       session. Say so loudly: notes written now go to private storage and never
+       reach the user's own folder until it is reconnected. */
+    if (st.ready && st.fallback) {
+      return '<div class="storage-note">' + PH.icon('folder') +
+        '<span><strong>Notes are not going to “' + U.escapeHTML(st.lostFolder || 'your folder') + '”.</strong> ' +
+        'The browser has not allowed that folder since this app opened, so saves are going to private app storage instead.</span>' +
+        '<button class="btn sm primary" data-act="reconnect-folder">Reconnect folder</button></div>';
+    }
     if (st.ready || st.status === 'none') return '';
     return '<div class="storage-note">' + PH.icon('lock') +
       '<span><strong>This browser is blocking private storage.</strong> PolyHex works but cannot save until the browser allows site data.</span>' +
@@ -375,6 +384,22 @@
           else toast('Storage is still blocked. Allow site data for this site.', 'err');
           PH.refresh();
         });
+      };
+    });
+    /* The banner can appear on any page, so the reconnect button is handled
+       once here instead of in every page's binder. */
+    (root || document).querySelectorAll('[data-act="reconnect-folder"]').forEach(function (btn) {
+      btn.onclick = async function () {
+        btn.disabled = true;
+        try {
+          await PH.storage.reconnect();
+          toast('Folder reconnected — new notes save there again', 'ok');
+          if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
+          PH.refresh();
+        } catch (error) {
+          btn.disabled = false;
+          toast(error.message || 'The folder could not be reconnected.', 'err');
+        }
       };
     });
   }

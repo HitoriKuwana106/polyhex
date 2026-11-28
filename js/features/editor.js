@@ -291,7 +291,7 @@
   function create(container, options) {
     const opts = options || {};
     container.innerHTML = toolbarHtml(opts) +
-      '<div class="note-body journal-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="' +
+      '<div class="note-body journal-body" contenteditable="true" spellcheck="false" autocorrect="off" autocomplete="off" role="textbox" aria-multiline="true" data-placeholder="' +
       escapeHtml(opts.placeholder || 'Start writing…') + '"></div>';
     const body = container.querySelector('.journal-body');
     const toolbar = container.querySelector('.note-format-bar');

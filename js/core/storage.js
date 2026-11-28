@@ -23,7 +23,11 @@
     status: 'none',    // 'none' | 'ready' | 'permission' | 'error'
     error: '',
     handle: null,
-LABEL: '',
+    /* True when the chosen folder is remembered but the browser would not
+       re-grant it this session, so writes go to private storage for now. The
+       user has to reconnect the folder to get their notes back on disk. */
+    fallback: false,
+    lostFolder: '',
   };
 
   let listeners = [];
@@ -38,6 +42,7 @@ LABEL: '',
     return {
       kind: state.kind, name: state.name, status: state.status,
       error: state.error, ready: state.status === 'ready',
+      fallback: state.fallback, lostFolder: state.lostFolder,
     };
   }
 
@@ -292,11 +297,11 @@ LABEL: '',
                handle for Settings, but open private storage now so the user
                never lands on a “reconnect” wall just to use the app. */
             pendingHandle = handle;
-            await connectPrivate();
+            await connectPrivate(true);
           }
         } catch (e) {
           pendingHandle = handle;
-          await connectPrivate();
+          await connectPrivate(true);
         }
       }
     } else if (kind === 'opfs') {
@@ -332,6 +337,8 @@ LABEL: '',
     state.handle = handle;
     state.name = handle.name;
     state.error = '';
+    state.fallback = false;
+    state.lostFolder = '';
     await ensureDirs();
     state.status = 'ready';
     await kvSet('storageKind', 'folder');
@@ -341,7 +348,13 @@ LABEL: '',
     return publicState();
   }
 
-  async function connectPrivate() {
+  /* keepChoice is used when a folder is still remembered but its permission
+     lapsed. Those writes belong to a temporary fallback, so the stored choice
+     must survive: forgetting it here is what silently moved a user's notes out
+     of their own folder for good. */
+  async function connectPrivate(keepChoice) {
+    state.fallback = !!keepChoice;
+    state.lostFolder = keepChoice ? (state.name || 'your folder') : '';
     if (navigator.storage && navigator.storage.getDirectory) {
       try {
         opfsRoot = await navigator.storage.getDirectory();
@@ -349,8 +362,10 @@ LABEL: '',
         state.name = 'Private app storage';
         await ensureDirs();
         state.status = 'ready';
-        await kvSet('storageKind', 'opfs');
-        try { localStorage.setItem(KIND_KEY, 'opfs'); } catch (e) { /* private mode */ }
+        if (!keepChoice) {
+          await kvSet('storageKind', 'opfs');
+          try { localStorage.setItem(KIND_KEY, 'opfs'); } catch (e) { /* private mode */ }
+        }
         emit();
         return publicState();
       } catch (e) { /* fall through to local */ }
@@ -359,8 +374,10 @@ LABEL: '',
     state.name = 'Private browser storage';
     if (!localStorage.getItem(VFS_KEY)) writeVFS({});
     state.status = 'ready';
-    await kvSet('storageKind', 'local');
-    try { localStorage.setItem(KIND_KEY, 'local'); } catch (e) { /* private mode */ }
+    if (!keepChoice) {
+      await kvSet('storageKind', 'local');
+      try { localStorage.setItem(KIND_KEY, 'local'); } catch (e) { /* private mode */ }
+    }
     emit();
     return publicState();
   }
@@ -378,6 +395,8 @@ LABEL: '',
     state.handle = handle;
     state.name = handle.name;
     pendingHandle = null;
+    state.fallback = false;
+    state.lostFolder = '';
     await ensureDirs();
     state.status = 'ready';
     state.error = '';

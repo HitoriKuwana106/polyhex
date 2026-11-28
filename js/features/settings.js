@@ -120,7 +120,11 @@
         '<button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button>' +
         '<button class="btn sm outline" data-media-library>' + PH.icon('image', 'ico-sm') + 'Manage images</button>' +
       '</div>' +
-      '<p class="hint mt-2">Notes and journals never leave this folder. Account data (challenges, themes, the journal index) stays in your workspace.</p>';
+      '<p class="hint mt-2">Notes and journals never leave this folder. Account data (challenges, themes, the journal index) stays in your workspace.</p>' +
+      (st.fallback
+        ? '<p class="hint mt-2" style="color:var(--warning)">“' + U.escapeHTML(st.lostFolder || 'Your folder') + '” is not connected right now, so notes are being written to private app storage. ' +
+          '<button class="link-btn accent" data-storage-reconnect>Reconnect the folder</button></p>'
+        : '');
     }
     if (st.status === 'permission') {
       return '<div class="storage-status" style="border-color:rgba(227,178,75,.35)">' +

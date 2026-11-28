@@ -128,6 +128,7 @@
     history: [],
     historyIndex: -1,
     reading: false,
+    pendingSave: null,
   };
 
   /* A drag on the tree must not also register as a click on the row it
@@ -136,6 +137,20 @@
 
   function state() { return PH.state; }
   function notesState() { return PH.state.notes; }
+
+  /* Typing waits 900ms before it writes, so a phone that is swiped away or
+     backgrounded mid-sentence lost that sentence. Leaving the page now writes
+     the pending note first. */
+  function flushPendingSave() {
+    const pending = moduleState.pendingSave;
+    if (!pending) return;
+    moduleState.pendingSave = null;
+    try { pending(); } catch (error) { console.error('Note flush failed', error); }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushPendingSave();
+  });
+  window.addEventListener('pagehide', flushPendingSave);
 
   /* --------------------------------- tree ---------------------------------- */
   async function loadTree() {
@@ -1034,6 +1049,7 @@
 
     async function saveNote(rename, cover) {
       clearTimeout(moduleState.saveTimer);
+      moduleState.pendingSave = null;
       const titleValue = titleInput.value.trim() || 'Untitled';
       const markdown = PH.editor.compose({ title: titleValue, cover: cover || parsed.meta.cover || '', updated: new Date().toISOString() }, controller.getHtml());
       let target = path;
@@ -1101,10 +1117,17 @@
       return created;
     }
 
-    function scheduleSave(savePath, cover) {
+        function scheduleSave(savePath, cover) {
       clearTimeout(moduleState.saveTimer);
       const indicator = document.getElementById('note-save-state');
-      if (indicator) indicator.textContent = 'Unsaved…';        moduleState.saveTimer = setTimeout(function () { currentPath = savePath; saveNote(false, cover); }, 900);
+      if (indicator) indicator.textContent = 'Unsaved…';
+      const run = function () {
+        currentPath = savePath;
+        moduleState.pendingSave = null;
+        saveNote(false, cover);
+      };
+      moduleState.pendingSave = run;
+      moduleState.saveTimer = setTimeout(run, 900);
     }
 
     function updateWords() {
