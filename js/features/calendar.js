@@ -70,7 +70,9 @@
     const hasData = journal || streak || broken || scheduled || events.length;
     return '<button class="cal-cell ' + (isToday ? 'today' : '') + '" data-day="' + key + '" aria-label="' + U.fmtDate(key, 'long') + '">' +
       '<span class="cal-num">' + dayNumber + (isToday ? '<span class="today-tag">Today</span>' : '') + '</span>' +
-      (journal ? '<span class="cal-line journal"><i class="dot green"></i>Journal ›</span>' : '') +
+      (journal
+        ? '<span class="cal-line journal"><i class="dot ' + (journal.missing ? 'red' : 'green') + '"></i>' + (journal.missing ? 'Journal file missing' : 'Journal ›') + '</span>'
+        : '') +
       (streak ? '<span class="cal-line streak"><i class="dot orange"></i>' + PH.icon('flame', 'ico-sm') + 'Streak ' + streak + '</span>' : '') +
       (broken ? '<span class="cal-line broken"><i class="dot red"></i>Streak broken</span>' : '') +
       (scheduled ? '<span class="cal-line tasks">' + done + '/' + scheduled + ' tasks</span><span class="progress"><i style="width:' + Math.round((done / scheduled) * 100) + '%"></i></span>' : '') +
@@ -116,7 +118,11 @@
       body:
         '<div class="day-modal-grid">' +
           '<div>' +
-            '<div class="kv"><span>Journal</span><b>' + (journal ? '<span style="color:var(--journal)">Has journal</span>' : 'None') + '</b></div>' +
+            '<div class="kv"><span>Journal</span><b>' + (journal
+              ? (journal.missing
+                ? '<span style="color:var(--danger)">Entry kept, file not on this device</span>'
+                : '<span style="color:var(--journal)">Has journal</span>')
+              : 'None') + '</b></div>' +
             '<div class="kv"><span>Streak</span><b style="color:' + (streak ? 'var(--streak)' : 'var(--muted)') + '">' + (streak ? streak + ' days' : 'Not counted') + '</b></div>' +
             '<div class="kv"><span>Total challenge tasks completed</span><b>' + (facts.challengeRunning ? facts.challengeDone + ' / ' + facts.challengeScheduled : 'No total challenge task for today') + '</b></div>' +
             '<div class="kv"><span>Total daily routine completed</span><b>' + (facts.challengeRunning ? '<span class="muted">Current challenge is ongoing</span>' : facts.routineDone + ' / ' + facts.routineScheduled) + '</b></div>' +

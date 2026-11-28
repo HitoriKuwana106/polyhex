@@ -347,18 +347,37 @@
     };
   }
 
+  /* The folder notice is a reminder, not a roadblock: it is shown once and the
+     user can put it away, so every page does not ask again for the same thing.
+     It stays hidden for the rest of the session, or until the folder is back. */
+  const NOTE_HIDDEN_KEY = 'polyhex.storageNoteHidden';
+  function hiddenNoteKey() {
+    return NOTE_HIDDEN_KEY + ':' + String(PH.storage.state().lostFolder || '').toLowerCase();
+  }
+  function storageNoteHidden() {
+    try { return localStorage.getItem(hiddenNoteKey()) === '1'; } catch (e) { return false; }
+  }
+  function hideStorageNote() {
+    try { localStorage.setItem(hiddenNoteKey(), '1'); } catch (e) { /* private mode */ }
+    document.querySelectorAll('.storage-note [data-act="hide-storage-note"]').forEach(function (btn) {
+      const note = btn.closest('.storage-note');
+      if (note) note.remove();
+    });
+  }
+
   /* Storage opens itself on boot, so this is recovery only: a browser that
      blocks both private storage and the fallback store. No picker required. */
   function storageBanner() {
     const st = PH.storage.state();
     /* The folder is still remembered but the browser would not hand it back this
-       session. Say so loudly: notes written now go to private storage and never
+       session. Say so once: notes written now go to private storage and never
        reach the user's own folder until it is reconnected. */
-    if (st.ready && st.fallback) {
+    if (st.ready && st.fallback && !storageNoteHidden()) {
       return '<div class="storage-note">' + PH.icon('folder') +
         '<span><strong>Notes are not going to “' + U.escapeHTML(st.lostFolder || 'your folder') + '”.</strong> ' +
         'The browser has not allowed that folder since this app opened, so saves are going to private app storage instead.</span>' +
-        '<button class="btn sm primary" data-act="reconnect-folder">Reconnect folder</button></div>';
+        '<button class="btn sm primary" data-act="reconnect-folder">Reconnect folder</button>' +
+        '<button class="btn sm ghost" data-act="hide-storage-note">Hide</button></div>';
     }
     if (st.ready || st.status === 'none') return '';
     return '<div class="storage-note">' + PH.icon('lock') +
@@ -388,11 +407,19 @@
     });
     /* The banner can appear on any page, so the reconnect button is handled
        once here instead of in every page's binder. */
+    (root || document).querySelectorAll('[data-act="hide-storage-note"]').forEach(function (btn) {
+      btn.onclick = hideStorageNote;
+    });
     (root || document).querySelectorAll('[data-act="reconnect-folder"]').forEach(function (btn) {
       btn.onclick = async function () {
         btn.disabled = true;
         try {
+          const lost = PH.storage.state().lostFolder;
           await PH.storage.reconnect();
+          try {
+            localStorage.removeItem(NOTE_HIDDEN_KEY + ':' + String(lost || '').toLowerCase());
+            localStorage.removeItem(NOTE_HIDDEN_KEY);
+          } catch (e) { /* private mode */ }
           toast('Folder reconnected — new notes save there again', 'ok');
           if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
           PH.refresh();

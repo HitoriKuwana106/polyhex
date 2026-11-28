@@ -365,6 +365,8 @@
   async function connectFolder() {
     if (!window.showDirectoryPicker) throw new Error('This browser cannot open a folder. Use private app storage instead.');
     const handle = await window.showDirectoryPicker({ id: 'polyhex-root', mode: 'readwrite', startIn: 'documents' });
+    /* Paths from the folder that was open before must not resolve here. */
+    forgetFileIndex();
     state.kind = 'folder';
     state.handle = handle;
     state.name = handle.name;
@@ -385,6 +387,7 @@
      must survive: forgetting it here is what silently moved a user's notes out
      of their own folder for good. */
   async function connectPrivate(keepChoice) {
+    forgetFileIndex();
     state.fallback = !!keepChoice;
     state.lostFolder = keepChoice ? (state.name || 'your folder') : '';
     if (navigator.storage && navigator.storage.getDirectory) {
@@ -416,13 +419,20 @@
 
   async function reconnect() {
     const handle = pendingHandle || state.handle;
-    if (!handle) throw new Error('No folder to reconnect. Choose a folder again.');
+    if (!handle) {
+      /* The remembered handle is gone (site data cleared) but the folder is not
+         a dead end: ask for it again, or open private storage when this browser
+         has no folder picker at all. */
+      if (window.showDirectoryPicker) return connectFolder();
+      return connectPrivate();
+    }
     const perm = await handle.requestPermission({ mode: 'readwrite' });
     if (perm !== 'granted') {
       state.status = 'permission';
       emit();
       throw new Error('Folder access was not granted.');
     }
+    forgetFileIndex();
     state.kind = 'folder';
     state.handle = handle;
     state.name = handle.name;
@@ -500,15 +510,15 @@
 
   async function readDir(path) { return backend().readDir(path || ''); }
   async function readFile(path) { return backend().readFile(path); }
-  async function writeFile(path, text) { return backend().writeFile(path, text); }
-  async function writeBinary(path, blob) { return backend().writeBinary(path, blob); }
-  async function remove(path) { return backend().remove(path); }
+  async function writeFile(path, text) { forgetFileIndex(); return backend().writeFile(path, text); }
+  async function writeBinary(path, blob) { forgetFileIndex(); return backend().writeBinary(path, blob); }
+  async function remove(path) { forgetFileIndex(); return backend().remove(path); }
   async function exists(path) {
     try { await readFile(path); return true; } catch (e) { return false; }
   }
 
   async function stat(path) { return backend().stat(path); }
-  async function mkdir(path) { return backend().mkdir(path); }
+  async function mkdir(path) { forgetFileIndex(); return backend().mkdir(path); }
   async function readBlob(path) { return backend().readBlob(path); }
 
   /* Extensions we round-trip as text. Everything else is copied as bytes so
@@ -549,6 +559,7 @@
      that would detach the subtree and lose the files on disk. */
   async function movePath(from, toDir) {
     if (state.status !== 'ready') throw new Error('Set up storage first.');
+    forgetFileIndex();
     const src = norm(from);
     const dest = norm(toDir);
     if (!src) throw new Error('Nothing to move.');
@@ -604,7 +615,58 @@
     return out;
   }
 
-  async function fileURL(path) {
+  /* --------------------------- finding files by name ------------------------- */
+  /* An update must never be able to make stored work look deleted. A journal, a
+     note or a picture that was written under an older folder is still on the
+     device, so a path that does not resolve is looked up by file name once per
+     session and the real path is used from then on. */
+  let fileIndex = null;
+  function forgetFileIndex() { fileIndex = null; }
+
+  async function fileIndexMap() {
+    if (fileIndex) return fileIndex;
+    let files = [];
+    try { files = await listFiles(''); } catch (e) { files = []; }
+    const map = new Map();
+    files.forEach(function (file) {
+      const key = nameOf(file).toLowerCase();
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(file);
+    });
+    fileIndex = map;
+    return map;
+  }
+
+  /* Same folder first, then the same trailing folders, then any file with that
+     name. Returns '' when the name is not on the device at all. */
+  async function findFile(path) {
+    const wanted = nameOf(path).toLowerCase();
+    if (!wanted) return '';
+    const map = await fileIndexMap();
+    const hits = map.get(wanted) || [];
+    if (!hits.length) return '';
+    const dir = parentOf(norm(path));
+    const sameDir = hits.find(function (candidate) { return parentOf(candidate) === dir; });
+    if (sameDir) return sameDir;
+    const tail = '/' + norm(path).toLowerCase();
+    const sameTail = hits.find(function (candidate) {
+      const lower = candidate.toLowerCase();
+      return lower.endsWith(tail) || ('/' + lower).endsWith(tail);
+    });
+    return sameTail || hits[0];
+  }
+
+  /* Read a file at its recorded path, or at the place it really lives. */
+  async function readFileDeep(path) {
+    try { return await readFile(path); }
+    catch (error) {
+      const found = await findFile(path);
+      if (!found) throw error;
+      return readFile(found);
+    }
+  }
+
+  async function fileURLAt(path) {
     if (!path) return '';
     try {
       if (state.kind === 'local') {
@@ -618,6 +680,19 @@
       const file = await handle.getFile();
       return URL.createObjectURL(file);
     } catch (e) { return ''; }
+  }
+
+  /* A picture recorded as Journals/assets/page.jpg is not lost because an older
+     build kept the folder somewhere else: the same name is looked up and the
+     real file is shown instead of a broken image. */
+  async function fileURL(path) {
+    if (!path) return '';
+    const direct = await fileURLAt(path);
+    if (direct) return direct;
+    let found = '';
+    try { found = await findFile(path); } catch (e) { found = ''; }
+    if (!found || norm(found) === norm(path)) return '';
+    return fileURLAt(found);
   }
 
   async function stats() {
@@ -862,6 +937,8 @@
     readBlob: readBlob,
     movePath: movePath,
     listFiles: listFiles,
+    findFile: findFile,
+    readFileDeep: readFileDeep,
     stats: stats,
     fileURL: fileURL,
     dataURLToBlob: dataURLToBlob,

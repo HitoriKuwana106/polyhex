@@ -409,10 +409,26 @@
     let html = '';
     let title = existing ? existing.title : '';
     let moods = existing && existing.moods ? existing.moods.slice() : [];
+    /* A journal is a file, and older builds wrote it into folders this one no
+       longer reads first. Look at the standard path, then wherever the file
+       actually is — an entry on the device is never shown as missing. */
+    let journalPath = 'Journals/' + key + '.md';
     let loadedRaw = '';
     try {
-      loadedRaw = await PH.storage.readFile('Journals/' + key + '.md');
-    } catch (e) { loadedRaw = ''; }
+      loadedRaw = await PH.storage.readFile(journalPath);
+    } catch (e) {
+      const hints = [existing && existing.file, journalPath].filter(Boolean);
+      for (const hint of hints) {
+        let found = '';
+        try { found = await PH.storage.findFile(hint); } catch (e2) { found = ''; }
+        if (!found) continue;
+        try { loadedRaw = await PH.storage.readFile(found); journalPath = found; break; }
+        catch (e3) { loadedRaw = ''; }
+      }
+    }
+    if (!loadedRaw && existing && existing.missing && opts.onMissing !== false) {
+      PH.ui.toast('This entry’s file is not on this device. The title and moods are kept; saving writes a new file.', 'err');
+    }
     if (loadedRaw) {
       const parsed = parseFrontMatter(loadedRaw);
       title = parsed.meta.title || title;
@@ -527,12 +543,20 @@
 
     async function hydrateJournalImages(el) {
       const images = Array.from(el.querySelectorAll('.journal-body img[data-src]'));
+      const folder = String(journalPath).split('/').slice(0, -1).join('/');
       for (const img of images) {
         const path = img.getAttribute('data-src');
         if (!path || /^(data:|https?:|blob:)/.test(path)) continue;
-        const url = await PH.storage.fileURL(path);
+        let url = await PH.storage.fileURL(path);
+        /* The page was saved next to the journal it belongs to. When the file
+           was read from an older folder, its pictures are beside it there. */
+        if (!url) {
+          const beside = folder + '/assets/' + path.split('/').pop();
+          if (beside !== path) url = await PH.storage.fileURL(beside);
+        }
         if (url) img.src = url;
       }
+      renderImages(el);
     }
 
     async function deleteJournal(dateKeyValue) {
@@ -556,7 +580,10 @@
     async function save(el, silent) {
       const editor = el._editor;
       const value = el.querySelector('#journal-title').value.trim();
-      const filename = 'Journals/' + key + '.md';
+      /* Write back to the file the entry was read from, so an entry that lives
+         in an older folder is updated there instead of forking into a second
+         copy that hides the handwritten pages. */
+      const filename = journalPath || ('Journals/' + key + '.md');
       const markdown = compose({ title: value || 'Journal', date: key, moods: moods }, editor.getHtml());
       try {
         await PH.storage.writeFile(filename, markdown);
@@ -564,10 +591,13 @@
         PH.ui.toast('Could not write the journal file: ' + e.message, 'err');
         return false;
       }
+      journalPath = filename;
       PH.store.upsertJournal(key, {
         title: value || 'Journal',
         moods: moods,
         mood: (moods[0] && moods[0].label) || '',
+        file: filename,
+        missing: false,
       });
       PH.store.addInteraction(1);
       PH.ui.toast('Journal saved to ' + filename, 'ok');
@@ -593,21 +623,56 @@
       if (!PH.storage || !PH.storage.state().ready) return 0;
       let entries = [];
       try { entries = await PH.storage.readDir('Journals'); } catch (e) { return 0; }
+      const onDisk = new Set();
       let merged = 0;
       for (const entry of entries) {
         if (entry.kind !== 'file' || !/^\d{4}-\d{2}-\d{2}\.md$/i.test(entry.name)) continue;
         const date = entry.name.replace(/\.md$/i, '');
+        const path = 'Journals/' + entry.name;
         const known = PH.store.journal(date);
         let raw = '';
-        try { raw = await PH.storage.readFile('Journals/' + entry.name); } catch (e) { continue; }
+        try { raw = await PH.storage.readFile(path); } catch (e) { continue; }
+        onDisk.add(date);
         const parsed = parseFrontMatter(raw);
         const title = parsed.meta.title || (known && known.title) || 'Journal';
         const moods = (parsed.meta.moods && parsed.meta.moods.length)
           ? parsed.meta.moods
           : ((known && known.moods) || []);
-        if (known && known.title === title && JSON.stringify(known.moods || []) === JSON.stringify(moods)) continue;
-        PH.store.upsertJournal(date, { title: title, moods: moods, mood: (moods[0] && moods[0].label) || '' });
+        const unchanged = known && known.title === title
+          && JSON.stringify(known.moods || []) === JSON.stringify(moods)
+          && known.file === path && !known.missing;
+        if (unchanged) continue;
+        PH.store.upsertJournal(date, {
+          title: title, moods: moods, mood: (moods[0] && moods[0].label) || '',
+          file: path, missing: false,
+        });
         merged += 1;
+      }
+      /* An entry whose file is gone from this device is marked, not deleted:
+         the title and moods stay, the calendar stops promising a journal it
+         cannot open, and writing in it saves a fresh file. An entry that merely
+         moved to another folder is pointed back at the file that exists. */
+      for (const entry of (PH.state.journals || []).slice()) {
+        if (onDisk.has(entry.date)) continue;
+        if (!entry.file || entry.file === 'Journals/' + entry.date + '.md') {
+          let found = '';
+          try { found = await PH.storage.findFile('Journals/' + entry.date + '.md'); } catch (e) { found = ''; }
+          if (found) {
+            PH.store.upsertJournal(entry.date, {
+              title: entry.title, moods: entry.moods || [], mood: entry.mood || '',
+              file: found, missing: false,
+            });
+            merged += 1;
+            continue;
+          }
+        }
+        if (!entry.missing) {
+          PH.store.upsertJournal(entry.date, {
+            title: entry.title, moods: entry.moods || [], mood: entry.mood || '',
+            file: '', missing: true,
+          });
+          merged += 1;
+        }
       }
       return merged;
     })();

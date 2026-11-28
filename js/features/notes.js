@@ -86,6 +86,9 @@
       for (const entry of entries) {
         const child = VAULT + '/' + entry.name;
         if (child === nested || keep.has(child)) continue;
+        /* Journals and Media are app folders, not notes. Filing them inside a
+           space is what made journal files look deleted after the update. */
+        if (/^(journals|media|backups|challenge history|assets)$/i.test(entry.name)) continue;
         try { await PH.storage.movePath(child, nested); }
         catch (error) { console.error('Poly Notes: could not move vault entry', child, error); }
       }
@@ -105,16 +108,128 @@
     PH.store.saveNow();
   }
 
-  async function ensureSpacesLayout() {
-    if (moduleState.layoutReady) return;
-    if (PH.state.spaceLayout === 'nested') { moduleState.layoutReady = true; return; }
-    if (!PH.storage.state().ready) return;
-    moduleState.layoutReady = true;
-    try { await migrateSpacesToNested(); }
-    catch (error) {
-      console.error('Poly Notes: spaces setup failed', error);
-      moduleState.error = 'Spaces could not be prepared: ' + error.message;
+  /* Notes from before the spaces layout can still sit at the Poly Notes root:
+     the one-time move above copies them one by one, and a device that ran short
+     of quota part-way left them behind while the app went on to read an empty
+     space — which is what made a filled vault look wiped. Nothing here deletes
+     ahead of a readable copy; it only finishes the move. App folders (Journals,
+     Media, Backups) are left alone, because readers resolve files by name. */
+  async function recoverVaultEntries() {
+    if (!PH.storage.state().ready) return 0;
+    const spaces = spacesList();
+    const first = spaces[0];
+    /* A space that opens the vault root is already reading those notes; moving
+       them now would hide them from the tree that is about to be built. */
+    if (!first || first.folder === VAULT) return 0;
+    const dest = first.folder;
+    let entries = [];
+    try { entries = await PH.storage.readDir(VAULT); } catch (e) { return 0; }
+    const known = new Set(spaces.map(function (space) { return space.folder; }));
+    /* A space folder that no space points at any more is a vault the switcher
+       cannot reach. It is adopted instead of moved, so its notes are one tap
+       away and nothing on disk changes. */
+    let adopted = 0;
+    try {
+      const legacy = await PH.storage.readDir(LEGACY_SPACES_ROOT);
+      for (const entry of legacy) {
+        if (entry.kind !== 'directory') continue;
+        const folder = LEGACY_SPACES_ROOT + '/' + entry.name;
+        if (known.has(folder)) continue;
+        spaces.push({ id: U.uid('space'), name: entry.name, folder: folder });
+        known.add(folder);
+        adopted += 1;
+      }
+    } catch (e) { /* no legacy folder */ }
+    if (adopted) PH.store.saveNow();
+    let moved = 0;
+    for (const entry of entries) {
+      if (!entry.name || entry.name.charAt(0) === '.') continue;
+      const child = VAULT + '/' + entry.name;
+      if (known.has(child)) continue;
+      /* Journals, Media and Backups are app folders, not notes. They are left
+         where they are: every reader resolves a file by name, so their content
+         opens from the old folder without a risky move. */
+      if (/^(journals|media|backups|challenge history|assets)$/i.test(entry.name)) continue;
+      if (entry.kind !== 'directory' && !/\.(md|markdown|txt|jpe?g|png|webp|gif|pdf)$/i.test(entry.name)) continue;
+      try {
+        await PH.storage.mkdir(dest);
+        const result = await PH.storage.movePath(child, dest);
+        if (result && !result.unchanged) moved += 1;
+      } catch (error) { console.error('Poly Notes: could not recover', child, error); }
     }
+    if (moved) {
+      PH.store.saveNow();
+      PH.ui.toast('Moved ' + moved + ' leftover ' + (moved === 1 ? 'item' : 'items') + ' from an older folder into “' + (first ? first.name : 'Main') + '”.', 'ok');
+    }
+    if (adopted) {
+      PH.ui.toast(adopted + ' older ' + (adopted === 1 ? 'space was' : 'spaces were') + ' added back to the space switcher.', 'ok');
+    }
+    return moved + adopted;
+  }
+
+  /* An entry that belongs to the user rather than to the app scaffolding. */
+  function noteLikeEntry(entry) {
+    if (!entry || !entry.name || entry.name.charAt(0) === '.') return false;
+    if (/^(journals|media|backups|challenge history|assets|spaces)$/i.test(entry.name)) return false;
+    if (entry.kind === 'directory') return true;
+    return /\.(md|markdown|txt|jpe?g|png|webp|gif|pdf)$/i.test(entry.name);
+  }
+
+  /* Open the Poly Notes root itself as the active space. Nothing moves and no
+     note is hidden: whether it was a folder that went missing or a move that
+     stopped part-way, the notes stay where they are and remain readable. */
+  async function openVaultRootAsSpace() {
+    try {
+      await PH.storage.mkdir(VAULT);
+      await PH.storage.readDir(VAULT);
+    } catch (error) {
+      moduleState.layoutError = (error && error.message) || 'The vault folder could not be opened.';
+      return;
+    }
+    PH.state.spaceLayout = 'legacy';
+    const space = activeSpace();
+    if (space) space.folder = VAULT;
+    moduleState.layoutError = '';
+  }
+
+  async function ensureActiveFolder() {
+    if (!PH.storage.state().ready) return;
+    const root = vaultRoot();
+    try {
+      await PH.storage.mkdir(root);
+      await PH.storage.readDir(root);
+    } catch (error) {
+      console.error('Poly Notes: space folder is not readable', root, error);
+      await openVaultRootAsSpace();
+      return;
+    }
+    if (root === VAULT) return;
+    let entries = [];
+    try { entries = await PH.storage.readDir(root); } catch (e) { return; }
+    if (entries.some(function (entry) { return entry.name && entry.name.charAt(0) !== '.'; })) return;
+    /* This space folder is empty, yet notes are still sitting at the Poly Notes
+       root: the one-time move stopped part-way. Show them where they are. */
+    let leftovers = [];
+    try { leftovers = (await PH.storage.readDir(VAULT)).filter(noteLikeEntry); } catch (e) { return; }
+    if (leftovers.length) await openVaultRootAsSpace();
+  }
+
+  async function ensureSpacesLayout() {
+    if (!PH.storage.state().ready) return;
+    if (!moduleState.layoutReady) {
+      moduleState.layoutReady = true;
+      if (PH.state.spaceLayout !== 'nested') {
+        try { await migrateSpacesToNested(); }
+        catch (error) {
+          /* A one-time reshuffle must never replace the vault with an error
+             screen: the page opens with the folders that are there and the
+             move is retried on the next launch. */
+          console.error('Poly Notes: spaces setup failed', error);
+          moduleState.layoutError = (error && error.message) || 'The spaces folder could not be prepared.';
+        }
+      }
+    }
+    await ensureActiveFolder();
   }
   const moduleState = {
     tree: null,
@@ -122,6 +237,8 @@
     loaded: false,
     loading: false,
     layoutReady: false,
+    layoutError: '',
+    recovered: false,
     error: '',
     saveIndicator: '',
     saveTimer: null,
@@ -164,7 +281,15 @@
     async function walk(path, depth) {
       let entries = [];
       try { entries = await PH.storage.readDir(path); }
-      catch (e) { if (depth === 0) throw e; entries = []; }
+      catch (e) {
+        entries = [];
+        if (depth === 0) {
+          /* The folder can go missing between the check and the read. Create it
+             and read once more before calling the vault unreadable. */
+          try { await PH.storage.mkdir(path); entries = await PH.storage.readDir(path); }
+          catch (again) { throw again; }
+        }
+      }
       const node = { name: path.split('/').pop(), path: path, kind: 'directory', children: [] };
       for (const entry of entries) {
         /* App scaffolding is not content: hidden files (.nomedia, .keep) and the
@@ -313,6 +438,25 @@
       PH.icon('note') +
       '<span class="name" id="draft-row-label">' + U.escapeHTML(title) + '</span>' +
       '<span class="draft-tag">draft</span></div>';
+  }
+
+  /* Opening a note only changes which row is lit. Rebuilding the tree to show
+     that made every tap cost more the bigger the vault grew, so the highlight
+     is patched in place; a rebuild happens only when the note's row is not on
+     screen at all (its folder is collapsed). */
+  function markActiveRow(path) {
+    const explorer = document.getElementById('notes-tree');
+    if (!explorer) return;
+    const graph = notesState().view === 'graph';
+    let found = null;
+    explorer.querySelectorAll('[data-open-note]').forEach(function (row) {
+      const active = !graph && row.dataset.openNote === path;
+      row.classList.toggle('active', active);
+      if (active) found = row;
+    });
+    if (graph) return;
+    if (!found) { renderExplorer(); return; }
+    if (notesState().autoReveal) found.scrollIntoView({ block: 'nearest' });
   }
 
   function renderExplorer() {
@@ -1043,9 +1187,14 @@
     hydrateImages(canvas);
     updateWords();
     renderRail(path);
-    document.getElementById('notes-search').value = '';
-    PH.store.saveNow();
-    if (!opts.skipHistory) renderExplorer();
+    const searchBox = document.getElementById('notes-search');
+    if (searchBox) searchBox.value = '';
+    /* Opening a note used to rebuild the whole explorer and write the whole
+       account to disk on the same tick, so a tap on a phone sat there looking
+       like it was loading. The highlight is now patched in place and the write
+       is debounced, which is all a note switch actually needs. */
+    PH.store.commit();
+    if (!opts.skipHistory) markActiveRow(path);
 
     async function saveNote(rename, cover) {
       clearTimeout(moduleState.saveTimer);
@@ -1130,8 +1279,11 @@
       moduleState.saveTimer = setTimeout(run, 900);
     }
 
+    /* Counting words used to serialize the whole note back to Markdown, on
+       every open and every keystroke. Visible text costs a fraction of that. */
     function updateWords() {
-      const words = controller.getMarkdown().trim().split(/\s+/).filter(Boolean).length;
+      const text = (controller.body.textContent || '').replace(/\u00a0/g, ' ').trim();
+      const words = text ? text.split(/\s+/).length : 0;
       const span = document.getElementById('note-words');
       if (span) span.textContent = words + (words === 1 ? ' word' : ' words');
     }
@@ -2585,6 +2737,26 @@
     });
   }
 
+  /* A one-time folder move that half-finished is reported in the page and can
+     be dismissed. It never replaces the vault with an error screen. */
+  function showLayoutNotice(el) {
+    const page = el.querySelector('#notes-page');
+    if (!page) return;
+    const notice = document.createElement('div');
+    notice.className = 'storage-note';
+    notice.innerHTML = PH.icon('folder') +
+      '<span><strong>The spaces folder could not be set up.</strong> ' + U.escapeHTML(moduleState.layoutError) +
+      ' Your notes are still on the device.</span>' +
+      '<button class="btn sm primary" data-spaces-retry>Try again</button>' +
+      '<button class="btn sm ghost" data-spaces-dismiss>Hide</button>';
+    page.insertBefore(notice, page.firstChild);
+    PH.hydrateIcons(notice);
+    const retry = notice.querySelector('[data-spaces-retry]');
+    if (retry) retry.onclick = function () { moduleState.layoutError = ''; moduleState.layoutReady = false; PH.refresh(); };
+    const hide = notice.querySelector('[data-spaces-dismiss]');
+    if (hide) hide.onclick = function () { moduleState.layoutError = ''; notice.remove(); };
+  }
+
   /* --------------------------------- render -------------------------------- */
   async function render(el) {
     if (!PH.storage.state().ready) {
@@ -2603,7 +2775,7 @@
     /* One-time disk layout: every space gets its own folder inside Poly Notes.
        A large vault takes a moment to move, so say what is happening instead
        of leaving the page blank while it runs. */
-    if (PH.state.spaceLayout !== 'nested' && PH.storage.state().ready) {
+    if (PH.state.spaceLayout !== 'nested' && !moduleState.layoutReady && PH.storage.state().ready) {
       el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr"><div class="notes-main"><div class="notes-canvas">' +
         '<div class="empty" style="height:100%;place-content:center">' + PH.icon('folder') +
           '<strong>Preparing your spaces…</strong>' +
@@ -2612,18 +2784,13 @@
       PH.hydrateIcons(el);
     }
     await ensureSpacesLayout();
-    if (moduleState.error) {
-      el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr"><div class="notes-main"><div class="notes-canvas">' +
-        '<div class="empty" style="height:100%;place-content:center">' + PH.icon('warning') +
-          '<strong>Spaces could not be prepared</strong><p>' + U.escapeHTML(moduleState.error) + '</p>' +
-          '<button class="btn primary sm mt-3" data-retry-spaces>Try again</button></div></div></div></div>';
-      PH.hydrateIcons(el);
-      const retry = el.querySelector('[data-retry-spaces]');
-      if (retry) retry.onclick = function () { moduleState.error = ''; moduleState.layoutReady = false; PH.refresh(); };
-      return;
+    if (!moduleState.recovered) {
+      moduleState.recovered = true;
+      try { await recoverVaultEntries(); } catch (e) { console.error('Poly Notes: recovery failed', e); }
     }
     el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';    PH.hydrateIcons(el);
     bindShell(el);
+    if (moduleState.layoutError) showLayoutNotice(el);
     renderExplorer();
 
     if (!moduleState.loaded && !moduleState.loading) {
