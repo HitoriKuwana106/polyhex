@@ -580,9 +580,43 @@
     return modal;
   }
 
+  /* Journals live in Journals/<date>.md; the account only caches their title
+     and moods so the Calendar can list them without reading every file. When
+     that cache is empty — a fresh browser profile, a cleared session, or files
+     that arrived from another device — every entry on disk looked deleted. Read
+     the folder and fold what is there into the cache. Files are never written
+     here: this only learns about entries that already exist. */
+  let journalsSyncing = null;
+  async function syncJournalsFromDisk() {
+    if (journalsSyncing) return journalsSyncing;
+    journalsSyncing = (async function () {
+      if (!PH.storage || !PH.storage.state().ready) return 0;
+      let entries = [];
+      try { entries = await PH.storage.readDir('Journals'); } catch (e) { return 0; }
+      let merged = 0;
+      for (const entry of entries) {
+        if (entry.kind !== 'file' || !/^\d{4}-\d{2}-\d{2}\.md$/i.test(entry.name)) continue;
+        const date = entry.name.replace(/\.md$/i, '');
+        const known = PH.store.journal(date);
+        let raw = '';
+        try { raw = await PH.storage.readFile('Journals/' + entry.name); } catch (e) { continue; }
+        const parsed = parseFrontMatter(raw);
+        const title = parsed.meta.title || (known && known.title) || 'Journal';
+        const moods = (parsed.meta.moods && parsed.meta.moods.length)
+          ? parsed.meta.moods
+          : ((known && known.moods) || []);
+        if (known && known.title === title && JSON.stringify(known.moods || []) === JSON.stringify(moods)) continue;
+        PH.store.upsertJournal(date, { title: title, moods: moods, mood: (moods[0] && moods[0].label) || '' });
+        merged += 1;
+      }
+      return merged;
+    })();
+    try { return await journalsSyncing; } finally { journalsSyncing = null; }
+  }
+
   PH.editor = {
     markdownToHtml, htmlToMarkdown, parseFrontMatter, compose, create, toolbarHtml,
-    openJournal, openJournalFor: openJournal,
+    openJournal, openJournalFor: openJournal, syncJournalsFromDisk,
     composeMarkdown: function (meta, bodyHtml) { return compose(meta || {}, bodyHtml); },
   };
 })();

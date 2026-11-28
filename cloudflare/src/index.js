@@ -108,7 +108,7 @@ async function runSchedule(env, now) {
       body: due.body,
       tag: due.tag,
       url: due.url,
-      icon: './assets/icon-192.png',
+      icon: './assets/icon-192-v3.png',
     }, config, now);
 
     if (result.gone) { await env.PUSH_SUBS.delete(key.name); continue; }
@@ -190,7 +190,7 @@ export default {
         body: 'This is exactly how your reminders will arrive. No app open needed.',
         tag: 'polyhex-test',
         url: './#/home',
-        icon: './assets/icon-192.png',
+        icon: './assets/icon-192-v3.png',
       }, vapidConfig(env), Date.now());
       if (result.gone) {
         await env.PUSH_SUBS.delete(key);

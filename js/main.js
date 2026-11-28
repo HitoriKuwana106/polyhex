@@ -590,6 +590,12 @@
     }
 
     PH.store.load();
+    /* Journals are files first: teach the cached list about every entry that is
+       already on disk before anything draws it, so a fresh browser session does
+       not look like the journals were wiped. */
+    if (PH.editor && PH.editor.syncJournalsFromDisk) {
+      try { await PH.editor.syncJournalsFromDisk(); } catch (e) { /* list falls back to the cache */ }
+    }
     const savedWallpaper = PH.state.theme && PH.state.theme.wallpaper;
     if (savedWallpaper && savedWallpaper.kind === 'image' && !savedWallpaper.value && savedWallpaper.mediaId) {
       savedWallpaper.value = PH.media.src(savedWallpaper.mediaId) || '';

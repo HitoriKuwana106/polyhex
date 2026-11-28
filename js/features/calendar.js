@@ -282,6 +282,14 @@
   }
 
   function render(el) {
+    /* The journals card and the day grid read the cached journal list, so an
+       entry that only exists as a file would never show up. Fold the folder in
+       first, then redraw once if that found anything new. */
+    if (PH.storage.state().ready && PH.editor && PH.editor.syncJournalsFromDisk) {
+      PH.editor.syncJournalsFromDisk().then(function (merged) {
+        if (merged) PH.refresh();
+      }).catch(function () { /* the card still renders from the cache */ });
+    }
     el.innerHTML =
       PH.ui.storageBanner() +
       '<div class="page-head">' +

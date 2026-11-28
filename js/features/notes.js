@@ -2284,13 +2284,15 @@
            force step run under the pointer is what made neighbours creep
            towards the dragged node and then snap back. */
         visualTime = time;
-        /* The force step keeps a small floor on a readable graph: when alpha
-           fell to zero the links stopped pulling, so a node carried off by the
-           old drift left a long straight line behind it forever. */
-        if (!pointerDrag) {
-          const floor = nodes.length <= 60 ? 0.12 : 0.02;
-          if (alpha > 0.02 || floor > 0.02) step(Math.max(alpha, floor));
-          alpha = Math.max(alpha * 0.99, floor);
+        /* The force step is quadratic in the node count, so it runs only until
+           the layout settles. The old permanent floor kept it running every
+           frame for as long as the graph stayed open, which pegged the main
+           thread on a big vault and made switching back to Files feel like a
+           load. Once alpha has decayed the graph holds still instead. */
+        const settled = alpha <= 0.015;
+        if (!pointerDrag && !settled) {
+          step(alpha);
+          alpha *= 0.985;
         }
         if (dragPin) {
           dragPin.node.x = dragPin.x;
@@ -2298,14 +2300,21 @@
           dragPin.node.vx = 0;
           dragPin.node.vy = 0;
         }
-        nodes.forEach(function (node) {
-          const circle = circleEls.get(node.id);
-          if (circle) {
-            const breath = 1 + Math.sin(time * 0.0016 + node.phase) * 0.07 * motionScale;
-            circle.setAttribute('r', (node.radius * breath).toFixed(2));
-          }
-        });
-        paint();
+        /* Breathing is a per-frame DOM write for every node, so keep it on
+           small graphs and skip it once a large one has settled; a drag and a
+           drop still repaint the graph themselves. */
+        if (nodes.length <= 30) {
+          nodes.forEach(function (node) {
+            const circle = circleEls.get(node.id);
+            if (circle) {
+              const breath = 1 + Math.sin(time * 0.0016 + node.phase) * 0.07 * motionScale;
+              circle.setAttribute('r', (node.radius * breath).toFixed(2));
+            }
+          });
+          paint();
+        } else if (!settled || dragPin) {
+          paint();
+        }
       } catch (error) {
         if (!moduleState.graphError) {
           moduleState.graphError = error && error.message;

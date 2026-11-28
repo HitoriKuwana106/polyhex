@@ -1,10 +1,10 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v16';
+const VERSION = 'polyhex-v17';
 /* Absolute URLs so Android can fetch the artwork even when the app was closed
    when the notification fired. A relative path resolves against the worker, but
    the icon loader is not the worker and a miss falls back to the blue bell. */
-const ICON_URL = new URL('assets/icon-192-v2.png', self.location.href).href;
+const ICON_URL = new URL('assets/icon-192-v3.png', self.location.href).href;
 const BADGE_URL = new URL('assets/badge-96.png', self.location.href).href;
 const CORE = [
   './',
@@ -46,9 +46,9 @@ const CORE = [
   './assets/models/male body.fbx',
   './assets/models/Female_Base.fbx',
   './assets/mark.svg',
-  './assets/icon-192-v2.png',
-  './assets/icon-512-v2.png',
-  './assets/icon-maskable-512-v2.png',
+  './assets/icon-192-v3.png',
+  './assets/icon-512-v3.png',
+  './assets/icon-maskable-512-v3.png',
   './assets/badge-96.png',
 ];
 

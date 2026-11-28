@@ -179,7 +179,7 @@
       const route = item.route === 'home' ? './#/home' : './#/' + item.route;
       /* Android needs the app icon and a monochrome badge as absolute URLs;
          a relative one leaves the default blue bell in the status bar. */
-      const iconUrl = new URL('assets/icon-192.png', document.baseURI).href;
+      const iconUrl = new URL('assets/icon-192-v3.png', document.baseURI).href;
       const badgeUrl = new URL('assets/badge-96.png', document.baseURI).href;
       /* Mobile Chrome refuses `new Notification`; the service worker's
          registration is the only path that works there. */
