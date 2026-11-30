@@ -300,12 +300,22 @@
   /* One workspace, two shells. The site installs as a standalone app, and the
      Android build sits next to the site so a phone can move from browser to app
      without hunting for the file. Both read the same export format. */
+  function syncButtonsHtml() {
+    return '<label class="form-label" style="margin-top:16px">Sync with the other device</label>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm outline" data-workspace-export>' + PH.icon('download', 'ico-sm') + 'Export workspace</button>' +
+        '<button class="btn sm outline" data-workspace-import>' + PH.icon('upload', 'ico-sm') + 'Import workspace</button>' +
+      '</div>' +
+      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small workspace file (challenges, habits, routines, quotes, settings). Import reads it on the other device. Export/Import zip additionally carries notes, journals and images.</p>';
+  }
+
   function appSectionHtml() {
     if (PH.native && PH.native.isNative()) {
       return '<section class="drawer-section" id="section-app">' +
         '<h3>PolyHex App</h3>' +
         '<p class="sub">You are in the Android build.</p>' +
         '<p class="hint">It keeps the folder you picked on the device and schedules reminders with the system alarm clock, so they still arrive when the app is closed.</p>' +
+        syncButtonsHtml() +
       '</section>';
     }
     return '<section class="drawer-section" id="section-app">' +
@@ -316,11 +326,51 @@
         '<a class="btn sm outline" href="downloads/polyhex-debug.apk" download>Android APK</a>' +
       '</div>' +
       '<p class="hint mt-2" id="install-hint">Installed, PolyHex opens full screen and can be opened from the home screen.</p>' +
-      '<p class="hint mt-2">The site and the app read the same workspace: Export zip here, then Import zip in the app (or the other way) and your notes, journals, challenges and images come along.</p>' +
+      syncButtonsHtml() +
     '</section>';
   }
 
+  async function exportWorkspace() {
+    const name = 'polyhex-workspace-' + U.todayKey() + '.json';
+    const text = JSON.stringify(PH.store.exportAccount(), null, 2);
+    const st = PH.storage.state();
+    /* In the app the chosen folder is the one place the user can reach from a
+       file manager, so the workspace file lands there instead of Downloads. */
+    if (PH.native && PH.native.isNative() && (st.kind === 'saf' || st.kind === 'folder')) {
+      try {
+        await PH.storage.writeFile(name, text);
+        PH.ui.toast('Saved “' + name + '” in your PolyHex folder. Move that file to the other device, then Import workspace there.', 'ok');
+        loadStats();
+        return;
+      } catch (error) { /* fall back to a download */ }
+    }
+    U.downloadBlob(new Blob([text], { type: 'application/json' }), name);
+    PH.ui.toast('Workspace exported. Move the file to the other device, then Import workspace there.', 'ok');
+  }
+
+  async function importWorkspace() {
+    const files = await PH.ui.pickFiles('.json,application/json');
+    if (!files.length) return;
+    try {
+      const parsed = JSON.parse(await U.readFileText(files[0]));
+      const payload = parsed && parsed.account ? parsed : { account: parsed };
+      if (!payload.account || typeof payload.account !== 'object') throw new Error('That file is not a PolyHex workspace.');
+      const ok = await PH.ui.confirm({
+        title: 'Import this workspace?',
+        message: 'Challenges, habits, routines, quotes and settings from the file replace the ones on this device. Notes and journals stay where they are.',
+        confirmLabel: 'Import',
+      });
+      if (!ok) return;
+      PH.store.importAccount(payload);
+      PH.ui.toast('Workspace imported.', 'ok');
+      renderDrawer();
+      PH.refresh();
+    } catch (error) { PH.ui.toast('Import failed: ' + error.message, 'err'); }
+  }
+
   function bindApp(root) {
+    root.querySelectorAll('[data-workspace-export]').forEach(function (btn) { btn.onclick = exportWorkspace; });
+    root.querySelectorAll('[data-workspace-import]').forEach(function (btn) { btn.onclick = importWorkspace; });
     const button = root.querySelector('[data-install-app]');
     if (!button) return;
     const hint = root.querySelector('#install-hint');
@@ -349,7 +399,7 @@
     return '<div class="preview-box" id="theme-preview">' +
       '<div class="preview-row"><button class="fake-btn" style="background:' + accent + ';color:' + ink + '">Live button</button>' +
         '<div class="fake-select"><span>A dropdown</span><span>⌄</span></div></div>' +
-      '<div class="preview-row"><label class="switch"><input type="checkbox" checked tabindex="-1"><span class="track" style="background:' + accent + '33"></span><span style="color:var(--muted)">A toggle</span></label>' +
+      '<div class="preview-row"><label class="switch"><input type="checkbox" checked tabindex="-1"><span class="track" style="--switch-track:' + accent + '33;--switch-knob:' + accent + '"></span><span style="color:var(--muted)">A toggle</span></label>' +
         '<input type="range" min="0" max="100" value="65" tabindex="-1" style="--accent:' + accent + '"></div>' +
       '<div class="preview-card-mini"><b style="font-size:11px">Preview card</b>' +
         '<p class="tiny muted" style="margin:3px 0 0">Numbers and charts follow the accent.</p>' +
@@ -414,6 +464,11 @@
     if (button) { button.style.background = accent; button.style.color = ink; }
     const well = root.querySelector('#accent-well');
     if (well) well.style.background = accent;
+    /* The toggle and the slider beside it follow the draft, not the saved theme. */
+    const track = preview.querySelector('.switch .track');
+    if (track) { track.style.setProperty('--switch-track', accent + '33'); track.style.setProperty('--switch-knob', accent); }
+    const range = preview.querySelector('input[type="range"]');
+    if (range) range.style.setProperty('--accent', accent);
     preview.querySelector('.preview-card-mini .chart').outerHTML = PH.charts.line({
       data: [{ label: '', value: 22 }, { label: '', value: 38 }, { label: '', value: 30 }, { label: '', value: 52 }, { label: '', value: 46 }, { label: '', value: 64 }],
       height: 62, max: 70, color: accent, label: 'Preview chart',

@@ -670,13 +670,44 @@
   }
 
   /* -------------------------------- routines ------------------------------- */
+  /* Every habit a challenge already holds, one row per name, so a routine can
+     start from it instead of retyping the name, section and hobby. */
+  function habitLibrary() {
+    const map = new Map();
+    (PH.state.challenges || []).forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        (challenge.weekPlans[week] || []).forEach(function (habit) {
+          const key = String(habit.name || '').toLowerCase();
+          if (!key || map.has(key)) return;
+          map.set(key, {
+            name: habit.name,
+            section: habit.section || challenge.section || 'mind',
+            categoryId: habit.categoryId || null,
+            hours: habit.hours || 0,
+          });
+        });
+      });
+    });
+    return Array.from(map.values()).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  }
+
   function openRoutineModal(routine) {
     const editing = !!routine;
     const categories = PH.state.categories;
+    const habits = habitLibrary();
     PH.ui.openModal({
       title: editing ? 'Edit daily routine' : 'Add a daily routine',
       subtitle: 'A hobby you do on chosen days, outside any challenge. Routines feed the streak, the calendar and the score.',
       body:
+        (habits.length
+          ? '<div class="field"><label for="rt-habit">Choose a habit</label><div class="select-wrap"><select class="select" id="rt-habit"><option value="">Write a new one below</option>' +
+              habits.map(function (habit, index) {
+                const hobby = PH.store.categoryById(habit.categoryId);
+                return '<option value="' + index + '"' + (editing && routine.name.toLowerCase() === habit.name.toLowerCase() ? ' selected' : '') + '>' + U.escapeHTML(habit.name) +
+                  ' · ' + U.escapeHTML(PH.store.SECTION_LABELS[habit.section] || '') + (hobby ? ' · ' + U.escapeHTML(hobby.name) : '') + '</option>';
+              }).join('') +
+            '</select></div><p class="hint mt-2">An existing habit keeps its name, section and hobby. The repeat days are yours to set.</p></div>'
+          : '') +
         '<div class="field"><label for="rt-name">Name</label><input class="input" id="rt-name" value="' + U.escapeHTML(editing ? routine.name : '') + '" placeholder="Evening walk" autofocus maxlength="60"></div>' +
         '<div class="form-grid">' +
           '<div class="field"><label for="rt-section">Section</label><div class="select-wrap"><select class="select" id="rt-section">' +
@@ -703,6 +734,14 @@
         { label: editing ? 'Save routine' : 'Add routine', kind: 'primary', onClick: function (el) { return submit(el); } },
       ],
       onMount: function (el) {
+        const habitPick = el.querySelector('#rt-habit');
+        if (habitPick) habitPick.onchange = function () {
+          const chosen = habits[Number(habitPick.value)];
+          if (!chosen) return;
+          el.querySelector('#rt-name').value = chosen.name;
+          el.querySelector('#rt-section').value = chosen.section;
+          el.querySelector('#rt-category').value = chosen.categoryId || '';
+        };
         const all = el.querySelector('[data-all-days]');
         const boxes = Array.from(el.querySelectorAll('[data-day]'));
         const syncAll = function () { all.checked = boxes.every(function (b) { return b.checked; }); };
@@ -758,15 +797,18 @@
         days: days,
         createdAt: editing ? routine.createdAt : new Date().toISOString(),
       };
+      let merged = false;
       if (editing) {
         Object.assign(routine, record);
       } else {
-        PH.state.routines.push(record);
-        PH.store.addInteraction(1);
+        /* Choosing an existing habit should not duplicate the routine. */
+        const same = PH.state.routines.find(function (r) { return r.name.toLowerCase() === record.name.toLowerCase(); });
+        if (same) { Object.assign(same, { section: record.section, categoryId: record.categoryId, days: record.days }); merged = true; }
+        else { PH.state.routines.push(record); PH.store.addInteraction(1); }
       }
       PH.store.commit();
       PH.refresh();
-      PH.ui.toast(editing ? 'Routine updated' : 'Routine added', 'ok');
+      PH.ui.toast(editing || merged ? 'Routine updated' : 'Routine added', 'ok');
     }
   }
 

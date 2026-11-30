@@ -211,7 +211,9 @@ body.has-wallpaper .page-sub { margin-top: 8px; }
   .sidebar-foot .profile-chip { display: none; }
   .topbar-profile { display: flex; flex: none; }
   .workspace { height: 100dvh; padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
-  .topbar { height: 58px; padding: 0 12px; gap: 6px; }
+  /* Android 15 draws the app edge to edge; keep the bar under the status
+     bar and the clock clear of the buttons. */
+  .topbar { height: calc(58px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0; gap: 6px; }
   .topbar .search { width: 36px; padding: 0; justify-content: center; border-color: var(--line); }
   .topbar .search input { display: none; }
   .topbar-left .chip, .topbar-left .pill { font-size: 11px; height: 30px; padding: 0 9px; min-width: 0; }

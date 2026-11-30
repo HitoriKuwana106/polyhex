@@ -15,3 +15,7 @@
 /android/.idea/
 .icons.log
 .serve.log
+
+# build logs
+.cap-sync.log
+.web-build.log
