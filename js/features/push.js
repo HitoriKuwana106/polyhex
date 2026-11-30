@@ -22,6 +22,7 @@
   function savePrefs(patch) {
     const next = Object.assign(prefs(), patch || {});
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(next)); } catch (e) { /* private mode */ }
+    if (nativePlugin()) setTimeout(syncNative, 0);
     return next;
   }
 
@@ -209,6 +210,9 @@
 
   /** Delivers at most one reminder per hour, and never the same one twice a day. */
   async function tick(force) {
+    /* Native builds hand a week of reminders to the system alarm clock
+       (syncNative), so a timer here would deliver the same one twice. */
+    if (nativePlugin()) return null;
     const current = prefs();
     if (!current.enabled && !force) return null;
     const now = new Date();
@@ -272,10 +276,98 @@
     } catch (e) { return false; }
   }
 
+  /* ----------------------------- native schedule ---------------------------- */
+  /* A local notification is an Android alarm: once it is scheduled the system
+     delivers it even with the app closed, so every launch writes the next week
+     of reminders ahead of time instead of only reacting while the app runs. */
+  function nativePlugin() {
+    return (PH.native && PH.native.isNative()) ? PH.native.plugin('LocalNotifications') : null;
+  }
+
+  function futureSchedule(days) {
+    const current = prefs();
+    const now = new Date();
+    const list = [];
+    let id = 7000;
+
+    /* Calendar reminders first: they carry the time the user chose. */
+    if (current.events) {
+      (PH.state.reminders || []).forEach(function (reminder) {
+        if (!reminder || reminder.notify === false || !reminder.date) return;
+        for (let step = 0; step < days; step++) {
+          const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + step);
+          const key = U.dateKey(day);
+          if (reminder.date > key) continue;
+          const repeat = reminder.repeat || 'none';
+          if (reminder.date !== key) {
+            if (repeat === 'daily') { /* every day after it starts */ }
+            else if (repeat === 'weekly') { if (U.parseKey(reminder.date).getDay() !== day.getDay()) continue; }
+            else continue;
+          }
+          const [hours, minutes] = String(reminder.time || '09:00').split(':').map(Number);
+          day.setHours(hours || 0, minutes || 0, 0, 0);
+          if (day.getTime() <= Date.now() + 60000) continue;
+          list.push({
+            id: id++,
+            at: day.getTime(),
+            title: reminder.title || 'PolyHex reminder',
+            body: reminder.body || 'From your PolyHex calendar.',
+          });
+        }
+      });
+    }
+
+    /* Then the app's own nudges at the same hours the web build uses. */
+    const items = current.enabled
+      ? build(now).filter(function (item) { return current[item.key.split(':')[0]] !== false; })
+      : [];
+    if (items.length) {
+      for (let day = 0; day < days; day++) {
+        [11, 19].forEach(function (hour, slot) {
+          const at = new Date();
+          at.setDate(at.getDate() + day);
+          at.setHours(hour, 0, 0, 0);
+          if (at.getTime() <= Date.now() + 60000) return;
+          const item = items[(day * 2 + slot) % items.length];
+          list.push({ id: id++, at: at.getTime(), title: item.title, body: item.body });
+        });
+      }
+    }
+    return list.slice(0, 60);
+  }
+
+  /* Replace last sync's alarms, never the ones the app showed just now. */
+  async function syncNative() {
+    const local = nativePlugin();
+    if (!local) return false;
+    try {
+      const permission = await local.checkPermissions();
+      if (!permission || permission.display !== 'granted') return false;
+      const pending = await local.getPending();
+      const mine = ((pending && pending.notifications) || [])
+        .filter(function (note) { return note.id >= 7000 && note.id < 8000; })
+        .map(function (note) { return { id: note.id }; });
+      if (mine.length) await local.cancel({ notifications: mine });
+      const list = futureSchedule(7).map(function (item) {
+        return {
+          id: item.id,
+          title: item.title,
+          body: item.body,
+          schedule: { at: new Date(item.at), allowWhileIdle: true },
+          smallIcon: 'ic_stat_polyhex',
+          iconColor: '#f2f0f6',
+        };
+      });
+      if (list.length) await local.schedule({ notifications: list });
+      return true;
+    } catch (e) { return false; }
+  }
+
   function start() {
     stop();
     timer = setInterval(function () { tick(false); }, 60 * 1000);
     scheduleBackground();
+    syncNative();
   }
 
   function stop() {
@@ -293,11 +385,20 @@
     show: show,
     tick: tick,
     scheduleBackground: scheduleBackground,
+    syncNative: syncNative,
     start: start,
     stop: stop,
   };
 
   document.addEventListener('DOMContentLoaded', function () {
+    if (nativePlugin()) {
+      /* Refresh the week of alarms whenever the app is opened or resumed. */
+      setTimeout(syncNative, 2500);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') syncNative();
+      });
+      return;
+    }
     if (prefs().enabled) setTimeout(function () { tick(false); start(); }, 4000);
   });
 })();

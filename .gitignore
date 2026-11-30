@@ -1,3 +1,17 @@
 /freebuff-sites-build/
 /tools/node_modules/
 /tools/.npm-cache/
+/node_modules/
+/.npm-cache/
+/www/
+/.jdk/
+/android/local.properties
+.build-apk.log
+/.env-check.txt
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/.idea/
+.icons.log
+.serve.log

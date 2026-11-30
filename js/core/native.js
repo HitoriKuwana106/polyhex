@@ -59,11 +59,22 @@
     } catch (e) { return null; }
   }
 
+  /* Device folder on Android: pick once, keep the grant for good. */
+  function saf() { return plugin('SafStorage'); }
+  function safAvailable() { return isNative() && !!saf(); }
+  async function safCall(method, options) {
+    const handler = saf();
+    if (!handler) throw new Error('This build cannot open a folder on the device.');
+    return handler[method](options || {});
+  }
+
   PH.native = {
     isNative: isNative,
     platform: platform,
     plugin: plugin,
     localNotification: localNotification,
     getToken: getToken,
+    safAvailable: safAvailable,
+    safCall: safCall,
   };
 })();

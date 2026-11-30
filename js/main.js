@@ -520,6 +520,9 @@
 
   function checkReminderNotifications() {
     if (!PH.state.reminders) return;
+    /* Native builds hand their reminders to the system alarm clock (see
+       PH.push.syncNative), so this timer would only deliver them twice. */
+    if (PH.native && PH.native.isNative()) return;
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const now = new Date();
     PH.state.reminders.forEach(function (reminder) {
@@ -610,6 +613,9 @@
     renderRoute();
     hideBoot();
     startActivity();
+    /* The profile and its reminders are loaded now, so the week of alarms could
+       be written: they still fire when the app is closed. */
+    if (PH.push && PH.push.syncNative) PH.push.syncNative();
 
     window.addEventListener('hashchange', function () { renderRoute(); });
 
@@ -654,9 +660,15 @@
       }
     });
 
+    let nativeSyncTimer = null;
     PH.store.subscribe(function () {
       const navCount = document.getElementById('nav-challenge-count');
       if (navCount) navCount.textContent = ongoingCount() || '';
+      /* A new or edited reminder changes what the system should wake up for. */
+      if (PH.native && PH.native.isNative() && PH.push && PH.push.syncNative) {
+        clearTimeout(nativeSyncTimer);
+        nativeSyncTimer = setTimeout(PH.push.syncNative, 4000);
+      }
     });
 
     // keep the pill and the bell honest while the app stays open
@@ -682,10 +694,30 @@
   PH.go = go;
   PH.refresh = refresh;
 
+  /* Installable app: the browser fires this once, and Settings offers it. */
+  let deferredInstall = null;
+  PH.install = {
+    available: function () { return !!deferredInstall; },
+    prompt: async function () {
+      if (!deferredInstall) return 'unavailable';
+      deferredInstall.prompt();
+      const choice = await deferredInstall.userChoice;
+      deferredInstall = null;
+      return (choice && choice.outcome) || 'dismissed';
+    },
+  };
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    deferredInstall = event;
+  });
+
   /* Installable PWA: the offline shell is optional, never a reason to fail boot. */
   function registerWorker() {
     if (!('serviceWorker' in navigator)) return;
     if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+    /* The Capacitor WebView serves https://localhost but cannot run a service
+       worker, so the native build skips the offline shell entirely. */
+    if (PH.native && PH.native.isNative()) return;
     /* A page that already had a worker is being updated, not installed for the
        first time; only that case is worth a reload. */
     const updating = !!navigator.serviceWorker.controller;

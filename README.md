@@ -6,6 +6,26 @@ PolyHex is a static, client-side workspace for challenges, habits, notes, journa
 
 Open `index.html` through a local static web server. A secure origin (`localhost` or HTTPS) is required for browser storage features and service-worker installation. The app can also open directly as a file, but some browser capabilities will be unavailable.
 
+## Android app (Capacitor)
+
+The same static shell runs inside a Capacitor WebView. Only the runtime files are copied, so the app never ships `node_modules`, `tools/` or your own note folders.
+
+```bash
+npm install          # Capacitor core, CLI, Android platform, local notifications
+npm run build        # copies index.html, js/, styles/, assets/, vendor/ into www/
+npm run cap:sync     # build + cap sync android
+npm run android      # build + sync + open the project in Android Studio
+npm run apk:debug    # build + sync + gradle assembleDebug
+```
+
+`capacitor.config.json` sets the app id `com.polyhex.app`, the name `PolyHex` and the web directory `www/`. The app opens on `https://localhost` inside the WebView, which keeps localStorage, IndexedDB and the existing folder/private-storage fallback on one stable origin.
+
+- The service worker is skipped in the native build (`js/main.js`); a WebView cannot run one.
+- Reminders use Capacitor Local Notifications when the native plugin is present and fall back to the browser Notification API otherwise (`js/core/native.js`, `js/features/push.js`).
+- After changing any `js/`, `styles/` or `assets/` file, run `npm run cap:sync` before building the APK.
+- The generated `www/` directory is ignored by Git; `android/` is the real project and can be opened in Android Studio.
+- The Gradle wrapper here is 8.11.1, which needs **JDK 17–21**. A newer JDK (the Android Studio bundled JBR is Java 25, and `~/.jdks` holds 26) hangs the build with no output. In Android Studio pick **Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK → Download JDK 21**; for the command line set `JAVA_HOME` to a JDK 21 before `npm run apk:debug`.
+
 ## Deploy to Vercel
 
 1. Import this repository into Vercel and set the project root to the repository root.

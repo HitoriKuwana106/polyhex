@@ -277,10 +277,90 @@
     },
   };
 
-  function backend() { return state.kind === 'local' ? local : fsa; }
+  /* -------------------------------- Android SAF ------------------------------ */
+  /* A WebView has no File System Access API, so the app asks Android's own
+     picker through the SafStorage plugin. The grant is persistable, which means
+     the folder is the workspace from then on - no reconnect prompt, ever. */
+  function safPlugin() {
+    return (PH.native && PH.native.isNative()) ? PH.native.plugin('SafStorage') : null;
+  }
+  function safAvailable() { return !!safPlugin(); }
+  async function safCall(method, options) {
+    const plugin = safPlugin();
+    if (!plugin) throw new Error('This build cannot open a folder on the device.');
+    return plugin[method](options || {});
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () {
+        const value = String(reader.result || '');
+        resolve(value.slice(value.indexOf(',') + 1));
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function base64ToBlob(base64, type) {
+    const binary = atob(String(base64 || ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: type || 'application/octet-stream' });
+  }
+
+  const safFs = {
+    readDir: async function (path) {
+      const result = await safCall('readDir', { path: norm(path) });
+      return (result.entries || []).sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    },
+    readFile: async function (path) {
+      const result = await safCall('readFile', { path: norm(path) });
+      return result.data;
+    },
+    writeFile: async function (path, text) {
+      await safCall('writeFile', { path: norm(path), data: String(text == null ? '' : text) });
+    },
+    writeBinary: async function (path, blob) {
+      await safCall('writeBinary', { path: norm(path), data: await blobToBase64(blob) });
+    },
+    remove: async function (path) {
+      await safCall('remove', { path: norm(path) });
+    },
+    stat: async function (path) {
+      if (!norm(path)) return 'directory';
+      const result = await safCall('stat', { path: norm(path) });
+      return result.kind || null;
+    },
+    mkdir: async function (path) {
+      await safCall('mkdir', { path: norm(path) });
+    },
+    readBlob: async function (path) {
+      const result = await safCall('readBlob', { path: norm(path) });
+      return base64ToBlob(result.data, result.type);
+    },
+  };
+
+  function backend() {
+    if (state.kind === 'local') return local;
+    if (state.kind === 'saf') return safFs;
+    return fsa;
+  }
 
   async function ensureDirs() {
     if (state.kind === 'local') return;
+    if (state.kind === 'saf') {
+      for (const dir of ROOT_DIRS) await safFs.mkdir(dir);
+      for (const dir of ASSET_DIRS) {
+        await safFs.mkdir(dir);
+        try { await safFs.writeFile(dir + '/.nomedia', ''); } catch (e) { /* the folder is still usable */ }
+      }
+      return;
+    }
     const root = await rootHandle();
     for (const dir of ROOT_DIRS) await root.getDirectoryHandle(dir, { create: true });
     /* Existing vaults may still hold the legacy folder; keep its guard. */
@@ -298,6 +378,22 @@
 
   /* ---------------------------------- public -------------------------------- */
   async function init() {
+    /* On Android the folder the user picked is the workspace, always. The
+       system keeps the grant, so boot never needs a picker or a reconnect. */
+    if (safAvailable()) {
+      try {
+        const stored = await safCall('state');
+        if (stored && stored.connected) {
+          state.kind = 'saf';
+          state.name = stored.name || 'Device folder';
+          await ensureDirs();
+          state.status = 'ready';
+          protectStorage();
+          emit();
+          return publicState();
+        }
+      } catch (e) { /* fall back to private storage below */ }
+    }
     let kind = await kvGet('storageKind');
     if (!kind) {
       try { kind = localStorage.getItem(KIND_KEY) || null; } catch (e) { kind = null; }
@@ -363,6 +459,23 @@
   }
 
   async function connectFolder() {
+    if (safAvailable()) {
+      const picked = await safCall('pick');
+      forgetFileIndex();
+      state.kind = 'saf';
+      state.handle = null;
+      state.name = (picked && picked.name) || 'Device folder';
+      state.error = '';
+      state.fallback = false;
+      state.lostFolder = '';
+      await ensureDirs();
+      state.status = 'ready';
+      await kvSet('storageKind', 'saf');
+      await kvDel('rootHandle');
+      try { localStorage.setItem(KIND_KEY, 'saf'); } catch (e) { /* private mode */ }
+      emit();
+      return publicState();
+    }
     if (!window.showDirectoryPicker) throw new Error('This browser cannot open a folder. Use private app storage instead.');
     const handle = await window.showDirectoryPicker({ id: 'polyhex-root', mode: 'readwrite', startIn: 'documents' });
     /* Paths from the folder that was open before must not resolve here. */
@@ -418,6 +531,16 @@
   }
 
   async function reconnect() {
+    if (state.kind === 'saf') {
+      const stored = await safCall('state');
+      if (stored && stored.connected) {
+        await ensureDirs();
+        state.status = 'ready';
+        emit();
+        return publicState();
+      }
+      return connectFolder();
+    }
     const handle = pendingHandle || state.handle;
     if (!handle) {
       /* The remembered handle is gone (site data cleared) but the folder is not
@@ -450,6 +573,9 @@
   }
 
   async function disconnect() {
+    if (state.kind === 'saf' && safPlugin()) {
+      try { await safCall('forget'); } catch (e) { /* the grant may already be gone */ }
+    }
     state.kind = null; state.name = ''; state.status = 'none';
     state.handle = null; pendingHandle = null; opfsRoot = null;
     await kvDel('storageKind');
@@ -460,7 +586,7 @@
 
   function supported() {
     return {
-      folder: typeof window.showDirectoryPicker === 'function',
+      folder: typeof window.showDirectoryPicker === 'function' || safAvailable(),
       opfs: !!(navigator.storage && navigator.storage.getDirectory),
       persist: !!(navigator.storage && navigator.storage.persist),
     };
@@ -675,6 +801,10 @@
         if (value.startsWith('data:')) return value;
         return 'data:text/plain;charset=utf-8,' + encodeURIComponent(value);
       }
+      if (state.kind === 'saf') {
+        const blob = await safFs.readBlob(path);
+        return URL.createObjectURL(blob);
+      }
       const root = await rootHandle();
       const handle = await fileAt(root, path, false);
       const file = await handle.getFile();
@@ -701,6 +831,12 @@
       const vfs = readVFS();
       const keys = Object.keys(vfs);
       return { files: keys.length, bytes: keys.reduce(function (sum, k) { return sum + (vfs[k] || '').length; }, 0) };
+    }
+    if (state.kind === 'saf') {
+      try {
+        const found = await safCall('stats');
+        return { files: found.files || 0, bytes: found.bytes || 0 };
+      } catch (e) { return { files: 0, bytes: 0 }; }
     }
     if (navigator.storage && navigator.storage.estimate) {
       try {
@@ -880,6 +1016,9 @@
           } else {
             entries.push({ path: path, data: enc.encode(value) });
           }
+        } else if (state.kind === 'saf') {
+          const blob = await safFs.readBlob(path);
+          entries.push({ path: path, data: new Uint8Array(await blob.arrayBuffer()) });
         } else {
           const root = await rootHandle();
           const handle = await fileAt(root, path, false);
@@ -921,6 +1060,7 @@
     requestPersistence: requestPersistence,
     retry: retry,
     protectStorage: protectStorage,
+    safAvailable: safAvailable,
     connectFolder: connectFolder,
     connectPrivate: connectPrivate,
     reconnect: reconnect,

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PolyHex is monochrome until the user picks a colour: the chrome matches
+         styles/base.css (bg #08070c, accent #f2f0f6). -->
+    <color name="colorPrimary">#08070c</color>
+    <color name="colorPrimaryDark">#08070c</color>
+    <color name="colorAccent">#f2f0f6</color>
+    <color name="polyhexBackground">#08070c</color>
+</resources>

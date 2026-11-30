@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PolyHex</string>
+    <string name="title_activity_main">PolyHex</string>
+    <string name="package_name">com.polyhex.app</string>
+    <string name="custom_url_scheme">com.polyhex.app</string>
+</resources>

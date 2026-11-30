@@ -48,8 +48,11 @@
         '<div class="perm-row"><span class="perm-ico">' + PH.icon('folder') + '</span>' +
           '<div class="perm-copy"><b>Files & media</b><span id="perm-files">Checking…</span></div>' +
           '<button class="btn sm outline" data-perm-files>Choose folder</button></div>' +
+        '<div class="perm-row"><span class="perm-ico">' + PH.icon('image') + '</span>' +
+          '<div class="perm-copy"><b>Photos & media</b><span id="perm-media">Checking…</span></div>' +
+          '<button class="btn sm outline" data-perm-media>Allow</button></div>' +
       '</div>' +
-      '<p class="hint mt-2">Notifications get a system entry in Android app permissions. Files and photos are handed over per pick by the browser, so no separate system switch exists for them.</p>' +
+      '<p class="hint mt-2">Notifications and photos get a system entry in Android app permissions. The folder is granted once, when you pick it, and Android keeps that grant — the app reopens it by itself.</p>' +
     '</section>';
   }
 
@@ -57,8 +60,10 @@
     const notify = root.querySelector('#perm-notify');
     const storage = root.querySelector('#perm-storage');
     const files = root.querySelector('#perm-files');
+    const media = root.querySelector('#perm-media');
     const persistBtn = root.querySelector('[data-perm-persist]');
     const filesBtn = root.querySelector('[data-perm-files]');
+    const mediaBtn = root.querySelector('[data-perm-media]');
 
     const refresh = async function () {
       if (notify && PH.push) notify.textContent = pushStatusText(await PH.push.permission());
@@ -73,12 +78,29 @@
       }
       if (files) {
         const s = PH.storage.state();
-        files.textContent = s.kind === 'folder'
+        files.textContent = (s.kind === 'folder' || s.kind === 'saf')
           ? 'Allowed — PolyHex reads and writes the folder you picked.'
           : s.kind
             ? 'On demand — the browser gives PolyHex its private folder and asks per image you pick.'
             : 'No storage yet. Set it up once and it stays on this device.';
         if (filesBtn) filesBtn.hidden = !PH.storage.supported().folder;
+      }
+      if (media) {
+        if (PH.native && PH.native.isNative() && PH.native.safAvailable()) {
+          try {
+            const check = await PH.native.safCall('checkFileAccess');
+            media.textContent = check.granted
+              ? 'Allowed — PolyHex can read the photos you attach.'
+              : 'Not asked yet. Android asks once; the folder picker itself needs no extra switch.';
+            if (mediaBtn) mediaBtn.hidden = !!check.granted;
+          } catch (e) {
+            media.textContent = 'Handled by Android when you attach a photo.';
+            if (mediaBtn) mediaBtn.hidden = true;
+          }
+        } else {
+          media.textContent = 'Handled by the browser: each file you pick is handed over for that upload only.';
+          if (mediaBtn) mediaBtn.hidden = true;
+        }
       }
     };
     refresh();
@@ -87,6 +109,7 @@
     if (allowNotify && PH.push) allowNotify.onclick = async function () {
       const result = await PH.push.requestPermission();
       if (result === 'granted' && PH.push.scheduleBackground) PH.push.scheduleBackground();
+      if (result === 'granted' && PH.push.syncNative) PH.push.syncNative();
       await refresh();
       PH.ui.toast(result === 'granted' ? 'Notifications allowed' : 'Permission not granted', result === 'granted' ? 'ok' : 'err');
     };
@@ -96,6 +119,13 @@
       PH.ui.toast(granted ? 'Storage protected — it will not be cleared' : 'The browser did not grant persistence yet', granted ? 'ok' : 'err');
     };
     if (filesBtn) filesBtn.onclick = function () { chooseFolder(); };
+    if (mediaBtn) mediaBtn.onclick = async function () {
+      try {
+        const result = await PH.native.safCall('requestFileAccess');
+        await refresh();
+        PH.ui.toast(result && result.granted ? 'Photo access allowed' : 'Permission not granted', result && result.granted ? 'ok' : 'err');
+      } catch (error) { PH.ui.toast(error.message || 'Android did not answer.', 'err'); }
+    };
   }
 
   function storageSectionHtml() {
@@ -104,9 +134,9 @@
     if (st.status === 'ready') {
       return '<div class="storage-status">' +
         '<div class="row"><span class="dot green"></span><span class="fname">' + U.escapeHTML(st.name || 'Root folder') + '</span><span class="badge success">Connected</span></div>' +
-        '<div class="details"><span id="storage-stats">Reading…</span><span>' + (st.kind === 'folder' ? 'Device folder' : st.kind === 'opfs' ? 'Private app storage' : 'Private browser storage') + '</span></div>' +
+        '<div class="details"><span id="storage-stats">Reading…</span><span>' + (st.kind === 'folder' || st.kind === 'saf' ? 'Device folder' : st.kind === 'opfs' ? 'Private app storage' : 'Private browser storage') + '</span></div>' +
         '<div class="btns">' +
-          (st.kind === 'folder' ? '<button class="btn sm outline" data-storage-change>Change folder</button>' : '<button class="btn sm outline" data-storage-change>Choose a folder</button>') +
+          (st.kind === 'folder' || st.kind === 'saf' ? '<button class="btn sm outline" data-storage-change>Change folder</button>' : '<button class="btn sm outline" data-storage-change>Choose a folder</button>') +
           '<button class="btn sm ghost" data-storage-disconnect>Disconnect</button>' +
           '<button class="btn sm ghost" data-storage-details>Folder details</button>' +
         '</div>' +
@@ -253,7 +283,9 @@
             : '<p class="hint">This browser cannot open a local folder (Safari on iOS and Firefox lack the File System Access API). Use private app storage instead.</p>') +
           '<button class="btn outline" data-connect-private>' + PH.icon('lock') + 'Use private app storage' + (support.folder ? ' instead' : '') + '</button>' +
         '</div>' +
-        '<p class="hint mt-3">Desktop Chrome and Edge support folders. Chrome on Android does from version 132. Private app storage uses the same subfolders and adds Export and Import as zip.</p>' +
+        '<p class="hint mt-3">' + (PH.native && PH.native.isNative()
+          ? 'Android keeps the folder you pick, so it is reopened on every launch without asking again. Private app storage uses the same subfolders and adds Export and Import as zip.'
+          : 'Desktop Chrome and Edge support folders. Chrome on Android does from version 132. Private app storage uses the same subfolders and adds Export and Import as zip.') + '</p>' +
         '<p class="hint mt-2">The lock is per device. Your data comes with your workspace; a new device just needs its own storage.</p>',
       actions: [{ label: 'Cancel', kind: 'ghost' }],
       onMount: function (el) {
@@ -262,6 +294,47 @@
         el.querySelector('[data-connect-private]').onclick = usePrivate;
       },
     });
+  }
+
+  /* ---------------------------- install / the app ---------------------------- */
+  /* One workspace, two shells. The site installs as a standalone app, and the
+     Android build sits next to the site so a phone can move from browser to app
+     without hunting for the file. Both read the same export format. */
+  function appSectionHtml() {
+    if (PH.native && PH.native.isNative()) {
+      return '<section class="drawer-section" id="section-app">' +
+        '<h3>PolyHex App</h3>' +
+        '<p class="sub">You are in the Android build.</p>' +
+        '<p class="hint">It keeps the folder you picked on the device and schedules reminders with the system alarm clock, so they still arrive when the app is closed.</p>' +
+      '</section>';
+    }
+    return '<section class="drawer-section" id="section-app">' +
+      '<h3>PolyHex App</h3>' +
+      '<p class="sub">Install this site as an app, or move to the Android build.</p>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm primary" data-install-app>' + PH.icon('download', 'ico-sm') + 'Install PolyHex</button>' +
+        '<a class="btn sm outline" href="downloads/polyhex-debug.apk" download>Android APK</a>' +
+      '</div>' +
+      '<p class="hint mt-2" id="install-hint">Installed, PolyHex opens full screen and can be opened from the home screen.</p>' +
+      '<p class="hint mt-2">The site and the app read the same workspace: Export zip here, then Import zip in the app (or the other way) and your notes, journals, challenges and images come along.</p>' +
+    '</section>';
+  }
+
+  function bindApp(root) {
+    const button = root.querySelector('[data-install-app]');
+    if (!button) return;
+    const hint = root.querySelector('#install-hint');
+    if (!PH.install || !PH.install.available()) {
+      button.hidden = true;
+      if (hint) hint.textContent = 'Use your browser menu → “Install app” to put PolyHex on the home screen.';
+      return;
+    }
+    button.onclick = async function () {
+      const outcome = await PH.install.prompt();
+      if (hint) hint.textContent = outcome === 'accepted'
+        ? 'Installing… PolyHex will show up with your other apps.'
+        : 'Install cancelled. Your browser menu can still add it.';
+    };
   }
 
   /* -------------------------------- customize ------------------------------ */
@@ -817,6 +890,7 @@
         customizeHtml() +
         appearanceHtml() +
         pushSectionHtml() +
+        appSectionHtml() +
         permissionsSectionHtml() +
         widgetsSectionHtml() +
         '<section class="drawer-section" id="section-storage">' +
@@ -835,6 +909,7 @@
     bindWidgets(drawer);
     bindWebPush(drawer);
     bindPermissions(drawer);
+    bindApp(drawer);
   }
 
   function openSettings(options) {
