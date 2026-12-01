@@ -477,7 +477,8 @@
       try {
         const result = await PH.storage.combine();
         PH.ui.toast(result.copied
-          ? 'Combined ' + result.copied + (result.copied === 1 ? ' file' : ' files') + '.'
+          ? 'Combined ' + result.copied + (result.copied === 1 ? ' file' : ' files')
+            + (result.skipped ? ' · ' + result.skipped + ' could not be saved in this location.' : '') + '.'
           : 'Both locations already match.', 'ok');
         if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
         PH.refresh();

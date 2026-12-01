@@ -976,6 +976,14 @@
   /* Both locations merged into one: a file that exists in only one of them is
      copied to the other. Nothing is overwritten and nothing is deleted, so a
      second run is harmless. */
+  /* Guard files (.nomedia, .keep) are scaffolding, not work: each side keeps
+     its own. Android's folder provider renames a dotfile when it writes one,
+     so copying them between the two used to invent “.nomedia (1).txt”,
+     “(2)”, … on every single run and never settle. */
+  function guardFile(path) {
+    return nameOf(path).charAt(0) === '.';
+  }
+
   async function combine() {
     if (!mirrorOn()) throw new Error('Choose “Both — folder + private copy” first.');
     const primary = await listFrom(function (path) { return backend().readDir(path); });
@@ -983,21 +991,26 @@
     const inPrimary = new Set(primary);
     const inMirror = new Set(mirrored);
     let copied = 0;
+    let skipped = 0;
     for (const path of mirrored) {
-      if (inPrimary.has(path)) continue;
+      if (inPrimary.has(path) || guardFile(path)) continue;
       const ext = extOf(nameOf(path));
       if (!ext || TEXT_EXT.test(ext)) await writeFile(path, await mirrorReadFile(path));
       else await writeBinary(path, await mirrorReadBlob(path));
+      /* A folder that silently stores a different name must not be reported as
+         copied: the next run would copy it again, forever. */
+      if (!(await backend().stat(path))) { skipped++; continue; }
       copied++;
     }
     for (const path of primary) {
-      if (inMirror.has(path)) continue;
+      if (inMirror.has(path) || guardFile(path)) continue;
       const ext = extOf(nameOf(path));
       if (!ext || TEXT_EXT.test(ext)) await mirrorWrite(path, await readFile(path));
       else await mirrorWriteBinary(path, await readBlob(path));
+      if (!(await mirrorStat(path))) { skipped++; continue; }
       copied++;
     }
-    return { copied: copied, folderFiles: primary.length, privateFiles: mirrored.length };
+    return { copied: copied, skipped: skipped, folderFiles: primary.length, privateFiles: mirrored.length };
   }
 
   /* --------------------------- finding files by name ------------------------- */
