@@ -16,6 +16,7 @@
   const KV_DB = 'polyhex-kv';
   const KV_STORE = 'kv';
   const VFS_KEY = 'polyhex.vfs.v1';
+  const MODE_KEY = 'polyhex.storageMode.v1';
 
   const state = {
     kind: null,        // 'folder' | 'opfs' | 'local'
@@ -28,6 +29,8 @@
        user has to reconnect the folder to get their notes back on disk. */
     fallback: false,
     lostFolder: '',
+    mode: 'private',    // 'private' | 'folder' | 'both'
+    mirrorReady: false, // private app storage opened as the folder's copy
   };
 
   let listeners = [];
@@ -43,6 +46,7 @@
       kind: state.kind, name: state.name, status: state.status,
       error: state.error, ready: state.status === 'ready',
       fallback: state.fallback, lostFolder: state.lostFolder,
+      mode: mode(), mirror: mirrorOn(),
     };
   }
 
@@ -345,6 +349,118 @@
     },
   };
 
+  /* --------------- a private copy behind the folder (mode "both") ---------- */
+  /* One folder is the workspace, but a folder can go away: the phone forgets
+     the grant, the browser drops permission, a card is pulled. In "both" every
+     write also lands in private app storage, so the workspace survives and the
+     two locations can be combined at any time. */
+  function mode() {
+    const folder = state.kind === 'folder' || state.kind === 'saf';
+    if (!folder) return 'private';
+    return state.mode === 'both' ? 'both' : 'folder';
+  }
+
+  function mirrorOn() {
+    return state.mode === 'both' && state.mirrorReady && state.status === 'ready'
+      && (state.kind === 'folder' || state.kind === 'saf');
+  }
+
+  async function mirrorRoot() {
+    if (!(navigator.storage && navigator.storage.getDirectory)) return null;
+    if (!opfsRoot) opfsRoot = await navigator.storage.getDirectory();
+    return opfsRoot;
+  }
+
+  async function openMirror() {
+    try { state.mirrorReady = !!(await mirrorRoot()); }
+    catch (e) { state.mirrorReady = false; }
+    return state.mirrorReady;
+  }
+
+  async function ensureMirrorDirs() {
+    const root = await mirrorRoot();
+    if (!root) throw new Error('Private app storage is unavailable.');
+    for (const dir of ROOT_DIRS.concat(ASSET_DIRS)) await dirAt(root, dir, true);
+    for (const dir of ASSET_DIRS) {
+      try {
+        const handle = await fileAt(root, dir + '/.nomedia', true);
+        const writable = await handle.createWritable();
+        await writable.write('');
+        await writable.close();
+      } catch (e) { /* the copy is still usable */ }
+    }
+  }
+
+  async function mirrorWrite(path, text) {
+    const root = await mirrorRoot();
+    const handle = await fileAt(root, path, true);
+    const writable = await handle.createWritable();
+    await writable.write(text);
+    await writable.close();
+  }
+
+  async function mirrorWriteBinary(path, blob) {
+    const root = await mirrorRoot();
+    const handle = await fileAt(root, path, true);
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  }
+
+  async function mirrorReadFile(path) {
+    const root = await mirrorRoot();
+    const handle = await fileAt(root, path, false);
+    return (await handle.getFile()).text();
+  }
+
+  async function mirrorReadBlob(path) {
+    const root = await mirrorRoot();
+    const handle = await fileAt(root, path, false);
+    return handle.getFile();
+  }
+
+  async function mirrorReadDir(path) {
+    const root = await mirrorRoot();
+    const dir = await dirAt(root, path, false);
+    const out = [];
+    for await (const entry of dir.values()) out.push({ name: entry.name, kind: entry.kind });
+    return out;
+  }
+
+  async function mirrorStat(path) {
+    const root = await mirrorRoot();
+    const list = parts(path);
+    const name = list.pop();
+    if (!name) return 'directory';
+    let dir;
+    try { dir = await dirAt(root, list.join('/'), false); } catch (e) { return null; }
+    return (await kindAt(dir, name)) || null;
+  }
+
+  async function mirrorRemove(path) {
+    const root = await mirrorRoot();
+    const list = parts(path);
+    const name = list.pop();
+    if (!name) return;
+    let dir;
+    try { dir = await dirAt(root, list.join('/'), false); } catch (e) { return; }
+    const kind = await kindAt(dir, name);
+    if (!kind) return;
+    await removeEntryGently(dir, name, kind);
+  }
+
+  async function mirrorMkdir(path) {
+    const root = await mirrorRoot();
+    await dirAt(root, path, true);
+  }
+
+  /* A copy that fails must never break the write that already succeeded. */
+  async function mirrorDo(work) {
+    if (!mirrorOn()) return;
+    try { await work(); }
+    catch (error) { console.warn('Private copy skipped: ' + ((error && error.message) || error)); }
+  }
+
   function backend() {
     if (state.kind === 'local') return local;
     if (state.kind === 'saf') return safFs;
@@ -352,6 +468,7 @@
   }
 
   async function ensureDirs() {
+    if (mirrorOn()) { try { await ensureMirrorDirs(); } catch (e) { /* best effort copy */ } }
     if (state.kind === 'local') return;
     if (state.kind === 'saf') {
       for (const dir of ROOT_DIRS) await safFs.mkdir(dir);
@@ -380,12 +497,14 @@
   async function init() {
     /* On Android the folder the user picked is the workspace, always. The
        system keeps the grant, so boot never needs a picker or a reconnect. */
-    if (safAvailable()) {
+    if (safAvailable() && (await storedMode()) !== 'private') {
       try {
         const stored = await safCall('state');
         if (stored && stored.connected) {
           state.kind = 'saf';
           state.name = stored.name || 'Device folder';
+          state.mode = (await storedMode()) === 'both' ? 'both' : 'folder';
+          if (state.mode === 'both') await openMirror();
           await ensureDirs();
           state.status = 'ready';
           protectStorage();
@@ -411,6 +530,8 @@
         state.kind = 'folder';
         state.handle = handle;
         state.name = handle.name;
+        state.mode = (await storedMode()) === 'both' ? 'both' : 'folder';
+        if (state.mode === 'both') await openMirror();
         try {
           let perm = await handle.queryPermission({ mode: 'readwrite' });
           if (perm !== 'granted' && handle.requestPermission) {
@@ -501,6 +622,8 @@
      of their own folder for good. */
   async function connectPrivate(keepChoice) {
     forgetFileIndex();
+    state.mode = 'private';
+    state.mirrorReady = false;
     state.fallback = !!keepChoice;
     state.lostFolder = keepChoice ? (state.name || 'your folder') : '';
     if (navigator.storage && navigator.storage.getDirectory) {
@@ -581,7 +704,51 @@
     await kvDel('storageKind');
     await kvDel('rootHandle');
     try { localStorage.removeItem(KIND_KEY); } catch (e) { /* private mode */ }
+    state.mode = 'private';
+    state.mirrorReady = false;
     emit();
+  }
+
+  /* ------------------------- private or a real folder ----------------------- */
+  async function storedMode() {
+    let saved = await kvGet('storageMode');
+    if (!saved) { try { saved = localStorage.getItem(MODE_KEY) || ''; } catch (e) { saved = ''; } }
+    return saved === 'both' || saved === 'folder' || saved === 'private' ? saved : '';
+  }
+
+  async function saveMode(next) {
+    state.mode = next;
+    if (next !== 'both') state.mirrorReady = false;
+    await kvSet('storageMode', next);
+    try { localStorage.setItem(MODE_KEY, next); } catch (e) { /* private mode */ }
+  }
+
+  /* The one switch Settings offers: private app storage, a folder the user
+     picks, or both with a private copy behind the folder. */
+  async function setMode(next) {
+    if (next === 'private') {
+      if (state.kind === 'saf' && safPlugin()) {
+        try { await safCall('forget'); } catch (e) { /* the grant may already be gone */ }
+      }
+      await connectPrivate();
+      await saveMode('private');
+      emit();
+      return publicState();
+    }
+    if (state.kind !== 'folder' && state.kind !== 'saf') await connectFolder();
+    if (next === 'both') {
+      if (!(await openMirror())) {
+        await saveMode('folder');
+        emit();
+        throw new Error('This browser has no private app storage to keep a copy in.');
+      }
+      await saveMode('both');
+      try { await ensureMirrorDirs(); } catch (e) { /* the folder copy still works */ }
+    } else {
+      await saveMode('folder');
+    }
+    emit();
+    return publicState();
   }
 
   function supported() {
@@ -634,17 +801,65 @@
     }).catch(function () { /* the Settings section reports it */ });
   }
 
-  async function readDir(path) { return backend().readDir(path || ''); }
-  async function readFile(path) { return backend().readFile(path); }
-  async function writeFile(path, text) { forgetFileIndex(); return backend().writeFile(path, text); }
-  async function writeBinary(path, blob) { forgetFileIndex(); return backend().writeBinary(path, blob); }
-  async function remove(path) { forgetFileIndex(); return backend().remove(path); }
+  async function readDir(path) {
+    const entries = await backend().readDir(path || '');
+    if (!mirrorOn()) return entries;
+    /* In "both" the private copy can hold files the folder does not: list the
+       union so nothing ever looks deleted. The folder's own copy wins a clash. */
+    let extra = [];
+    try { extra = await mirrorReadDir(path); } catch (e) { return entries; }
+    const seen = new Set(entries.map(function (entry) { return entry.name; }));
+    extra.forEach(function (entry) {
+      if (seen.has(entry.name)) return;
+      seen.add(entry.name);
+      entries.push(entry);
+    });
+    entries.sort(function (a, b) {
+      if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return entries;
+  }
+  async function readFile(path) {
+    try { return await backend().readFile(path); }
+    catch (error) {
+      if (mirrorOn()) {
+        try { return await mirrorReadFile(path); } catch (e) { /* report the first error */ }
+      }
+      throw error;
+    }
+  }
+  async function writeFile(path, text) {
+    forgetFileIndex();
+    const out = await backend().writeFile(path, text);
+    await mirrorDo(function () { return mirrorWrite(path, text); });
+    return out;
+  }
+  async function writeBinary(path, blob) {
+    forgetFileIndex();
+    const out = await backend().writeBinary(path, blob);
+    await mirrorDo(function () { return mirrorWriteBinary(path, blob); });
+    return out;
+  }
+  async function remove(path) {
+    forgetFileIndex();
+    await mirrorDo(function () { return mirrorRemove(path); });
+    return backend().remove(path);
+  }
   async function exists(path) {
     try { await readFile(path); return true; } catch (e) { return false; }
   }
 
-  async function stat(path) { return backend().stat(path); }
-  async function mkdir(path) { forgetFileIndex(); return backend().mkdir(path); }
+  async function stat(path) {
+    const kind = await backend().stat(path);
+    if (kind || !mirrorOn()) return kind;
+    try { return await mirrorStat(path); } catch (e) { return kind; }
+  }
+  async function mkdir(path) {
+    forgetFileIndex();
+    await mirrorDo(function () { return mirrorMkdir(path); });
+    return backend().mkdir(path);
+  }
   async function readBlob(path) { return backend().readBlob(path); }
 
   /* Extensions we round-trip as text. Everything else is copied as bytes so
@@ -739,6 +954,50 @@
     }
     await walk(prefix || '');
     return out;
+  }
+
+  /* One location, one listing: used by combine so the two sides can be compared
+     without the union readDir applies in "both". */
+  async function listFrom(readDirFn, prefix) {
+    const out = [];
+    async function walk(path) {
+      let entries = [];
+      try { entries = await readDirFn(path); } catch (e) { return; }
+      for (const entry of entries) {
+        const child = path ? path + '/' + entry.name : entry.name;
+        if (entry.kind === 'directory') await walk(child);
+        else out.push(child);
+      }
+    }
+    await walk(prefix || '');
+    return out;
+  }
+
+  /* Both locations merged into one: a file that exists in only one of them is
+     copied to the other. Nothing is overwritten and nothing is deleted, so a
+     second run is harmless. */
+  async function combine() {
+    if (!mirrorOn()) throw new Error('Choose “Both — folder + private copy” first.');
+    const primary = await listFrom(function (path) { return backend().readDir(path); });
+    const mirrored = await listFrom(mirrorReadDir);
+    const inPrimary = new Set(primary);
+    const inMirror = new Set(mirrored);
+    let copied = 0;
+    for (const path of mirrored) {
+      if (inPrimary.has(path)) continue;
+      const ext = extOf(nameOf(path));
+      if (!ext || TEXT_EXT.test(ext)) await writeFile(path, await mirrorReadFile(path));
+      else await writeBinary(path, await mirrorReadBlob(path));
+      copied++;
+    }
+    for (const path of primary) {
+      if (inMirror.has(path)) continue;
+      const ext = extOf(nameOf(path));
+      if (!ext || TEXT_EXT.test(ext)) await mirrorWrite(path, await readFile(path));
+      else await mirrorWriteBinary(path, await readBlob(path));
+      copied++;
+    }
+    return { copied: copied, folderFiles: primary.length, privateFiles: mirrored.length };
   }
 
   /* --------------------------- finding files by name ------------------------- */
@@ -1085,5 +1344,8 @@
     blobToDataURL: blobToDataURL,
     exportZip: exportZip,
     importZip: importZip,
+    mode: mode,
+    setMode: setMode,
+    combine: combine,
   };
 })();

@@ -1,4 +1,4 @@
-/* PolyHex — the Settings drawer, Customize theme and Local Storage Configuration. */
+/* PolyHex — the Settings drawer, Customize theme and Storage Configuration. */
 (function () {
   'use strict';
   const PH = (window.PH = window.PH || {});
@@ -178,7 +178,9 @@
 
   function bindStorage(root) {
     root.querySelectorAll('[data-setup-storage]').forEach(function (btn) { btn.onclick = openStorageSetup; });
-    root.querySelectorAll('[data-storage-change]').forEach(function (btn) { btn.onclick = chooseFolder; });
+    root.querySelectorAll('[data-storage-change]').forEach(function (btn) {
+      btn.onclick = function () { chooseFolder(PH.storage.mode() === 'both' ? 'both' : 'folder'); };
+    });
     root.querySelectorAll('[data-storage-reconnect]').forEach(function (btn) {
       btn.onclick = async function () {
         try {
@@ -243,10 +245,11 @@
     loadStats();
   }
 
-  async function chooseFolder() {
+  async function chooseFolder(targetMode) {
     try {
       await PH.storage.connectFolder();
-      PH.ui.toast('Folder connected. Subfolders created.', 'ok');
+      await PH.storage.setMode(targetMode === 'both' ? 'both' : 'folder');
+      PH.ui.toast(targetMode === 'both' ? 'Folder connected. A private copy stays behind.' : 'Folder connected. Subfolders created.', 'ok');
       PH.ui.closeAllModals();
       renderDrawer();
       PH.refresh();
@@ -290,7 +293,7 @@
       actions: [{ label: 'Cancel', kind: 'ghost' }],
       onMount: function (el) {
         const folderBtn = el.querySelector('[data-connect-folder]');
-        if (folderBtn) folderBtn.onclick = chooseFolder;
+        if (folderBtn) folderBtn.onclick = function () { chooseFolder('folder'); };
         el.querySelector('[data-connect-private]').onclick = usePrivate;
       },
     });
@@ -405,6 +408,82 @@
         '<p class="tiny muted" style="margin:3px 0 0">Numbers and charts follow the accent.</p>' +
         PH.charts.line({ data: [{ label: '', value: 22 }, { label: '', value: 38 }, { label: '', value: 30 }, { label: '', value: 52 }, { label: '', value: 46 }, { label: '', value: 64 }], height: 62, max: 70, color: accent, label: 'Preview chart' }) +
       '</div></div>';
+  }
+
+  /* ------------------------ where the files are saved ---------------------- */
+  /* Two places exist on this device: the browser's private app storage and a
+     real folder the user picks. This is the one control that chooses between
+     them, or runs both at once with a private copy behind the folder. */
+  function storageModeHtml() {
+    const support = PH.storage.supported();
+    const active = PH.storage.mode();
+    const st = PH.storage.state();
+    const row = function (id, title, note, disabled) {
+      const on = active === id;
+      return '<button class="mode-row' + (on ? ' on' : '') + '" data-storage-mode="' + id + '" aria-pressed="' + on + '"' + (disabled ? ' disabled' : '') + '>' +
+        '<span class="mode-dot"></span>' +
+        '<span class="mode-copy"><b>' + title + '</b><span>' + note + '</span></span>' +
+        (on ? '<span class="badge success">On</span>' : '') +
+        '</button>';
+    };
+    return '<div class="mode-list">' +
+        row('private', 'Private app storage', 'Inside ' + (PH.native && PH.native.isNative() ? 'the app' : 'the browser') + '. No folder to pick, nothing in your file manager.', false) +
+        row('folder', 'Local file storage', support.folder ? 'A real folder you choose. Every file is one you can open anywhere.' : 'This browser cannot open a folder.', !support.folder) +
+        row('both', 'Both — folder + private copy', support.folder ? 'Each change goes to the folder and to a private copy, so nothing is lost if the folder is unavailable.' : 'Needs a folder picker.', !support.folder) +
+      '</div>' +
+      '<div class="flex wrap mt-2" style="gap:6px">' +
+        '<button class="btn sm outline" data-storage-combine' + (active === 'both' && st.ready ? '' : ' disabled') + '>Combine both locations</button>' +
+      '</div>' +
+      '<p class="hint mt-2">' + (active === 'both'
+        ? (st.fallback
+          ? 'The folder is not reachable right now, so PolyHex is reading the private copy. Reconnect, then combine to catch up.'
+          : 'Saving to your folder and to private app storage. Combine copies anything that exists in only one of them.')
+        : active === 'folder'
+          ? 'Saving to your folder only. “Both” adds a private copy behind it.'
+          : 'Saving to private app storage only. Switching to a folder never deletes anything.') +
+      '</p>';
+  }
+
+  function bindStorageMode(root) {
+    root.querySelectorAll('[data-storage-mode]').forEach(function (btn) {
+      btn.onclick = async function () {
+        const target = btn.dataset.storageMode;
+        const st = PH.storage.state();
+        const folderOpen = st.kind === 'folder' || st.kind === 'saf';
+        btn.disabled = true;
+        try {
+          if (target === 'private') {
+            await PH.storage.setMode('private');
+            PH.ui.toast('Files now go to private app storage.', 'ok');
+          } else if (folderOpen) {
+            await PH.storage.setMode(target);
+            PH.ui.toast(target === 'both' ? 'Saving to the folder and a private copy.' : 'Saving to your folder.', 'ok');
+          } else {
+            await chooseFolder(target);
+            return;
+          }
+          renderDrawer();
+          PH.refresh();
+        } catch (error) {
+          if (error && error.name === 'AbortError') { btn.disabled = false; return; }
+          PH.ui.toast((error && error.message) || 'Storage could not be changed.', 'err');
+          renderDrawer();
+        }
+      };
+    });
+    const combine = root.querySelector('[data-storage-combine]');
+    if (combine && !combine.disabled) combine.onclick = async function () {
+      combine.disabled = true;
+      try {
+        const result = await PH.storage.combine();
+        PH.ui.toast(result.copied
+          ? 'Combined ' + result.copied + (result.copied === 1 ? ' file' : ' files') + '.'
+          : 'Both locations already match.', 'ok');
+        if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
+        PH.refresh();
+      } catch (error) { PH.ui.toast(error.message, 'err'); }
+      renderDrawer();
+    };
   }
 
   function customizeHtml() {
@@ -949,9 +1028,11 @@
         permissionsSectionHtml() +
         widgetsSectionHtml() +
         '<section class="drawer-section" id="section-storage">' +
-          '<h3>Local Storage Configuration</h3>' +
+          '<h3>Storage Configuration</h3>' +
           '<p class="sub">One root folder. The app makes the subfolders.</p>' +
           storageSectionHtml() +
+          '<label class="form-label" style="margin-top:18px">Where Your Files Live</label>' +
+          storageModeHtml() +
         '</section>' +
         '<p class="tiny muted">PolyHex keeps structured data in this workspace and files in your folder. Notes are never copied to the account.</p>' +
       '</div>';
@@ -959,6 +1040,7 @@
     drawer.querySelector('[data-close-drawer]').onclick = closeSettings;
     bindCustomize(drawer);
     bindStorage(drawer);
+    bindStorageMode(drawer);
     bindAppearance(drawer);
     bindReminders(drawer);
     bindWidgets(drawer);
