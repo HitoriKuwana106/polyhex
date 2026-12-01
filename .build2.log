@@ -1,0 +1,9 @@
+== root /c/Users/knigh/.freebuff/worktrees/26c2d3ab/dc307e299cbc62bd62c8d471526cc46af4022ce1ce4814a6
+== sdk  C:/Users/knigh/AppData/Local/Android/Sdk
+== local.properties -> C:/Users/knigh/AppData/Local/Android/Sdk
+== JAVA_HOME /c/Users/knigh/.freebuff/worktrees/26c2d3ab/dc307e299cbc62bd62c8d471526cc46af4022ce1ce4814a6/.jdk/unpack/jdk-21.0.13.1+2
+== java exit 0
+== gradlew assembleDebug (this takes a while)
+== BUILD_EXIT=0
+== adb devices
+== done
