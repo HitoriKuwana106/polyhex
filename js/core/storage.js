@@ -5,7 +5,7 @@
   'use strict';
   const PH = (window.PH = window.PH || {});
 
-  const ROOT_DIRS = ['Poly Notes', 'Journals', 'Challenge History', 'Media', 'Backups'];
+  const ROOT_DIRS = ['Poly Notes', 'Journals', 'Challenge History', 'Data', 'Media', 'Backups'];
   /* Every folder that holds captures gets a .nomedia guard so Android's gallery
      and media scanner ignore the user's images. */
   /* Poly Notes holds one folder per space, so a vault-level assets folder is
@@ -1273,14 +1273,24 @@
     return out;
   }
 
-  async function exportZip(accountJSON) {
-    if (state.status !== 'ready') throw new Error('Set up storage first.');
-    const files = await listFiles('');
+  /* `options.private` reads the private copy instead of the folder that is open
+     now, so a workspace kept only as a folder can still be carried to the app as
+     one zip. */
+  async function exportZip(accountJSON, options) {
+    const fromPrivate = !!(options && options.private);
+    if (fromPrivate) {
+      if (!(await openMirror())) throw new Error('There is no private copy on this device yet. Choose “Both”, or use private app storage, to create one.');
+      await ensureMirrorDirs();
+    } else if (state.status !== 'ready') throw new Error('Set up storage first.');
+    const files = fromPrivate ? await listFrom(mirrorReadDir) : await listFiles('');
     const enc = new TextEncoder();
     const entries = [];
     for (const path of files) {
       try {
-        if (state.kind === 'local') {
+        if (fromPrivate) {
+          const blob = await mirrorReadBlob(path);
+          entries.push({ path: path, data: new Uint8Array(await blob.arrayBuffer()) });
+        } else if (state.kind === 'local') {
           const value = await readFile(path);
           if (String(value).startsWith('data:')) {
             const blob = dataURLToBlob(value);
@@ -1305,8 +1315,15 @@
     return entries.length;
   }
 
-  async function importZip(file) {
-    if (state.status !== 'ready') throw new Error('Set up storage first.');
+  /* `options.private` writes into private app storage (the copy behind a
+     folder), which is how a zip downloaded from the website lands in the app
+     without touching the folder the app is reading. */
+  async function importZip(file, options) {
+    const intoPrivate = !!(options && options.private);
+    if (intoPrivate) {
+      if (!(await openMirror())) throw new Error('Private app storage is unavailable on this device.');
+      await ensureMirrorDirs();
+    } else if (state.status !== 'ready') throw new Error('Set up storage first.');
     const entries = await unzip(await file.arrayBuffer());
     let account = null;
     for (const entry of entries) {
@@ -1316,7 +1333,10 @@
       }
       if (entry.path.endsWith('/')) continue;
       const isBinary = /\.(png|jpe?g|gif|webp|pdf|zip)$/i.test(entry.path);
-      if (isBinary) await writeBinary(entry.path, new Blob([entry.bytes]));
+      if (intoPrivate) {
+        if (isBinary) await mirrorWriteBinary(entry.path, new Blob([entry.bytes]));
+        else await mirrorWrite(entry.path, new TextDecoder().decode(entry.bytes));
+      } else if (isBinary) await writeBinary(entry.path, new Blob([entry.bytes]));
       else await writeFile(entry.path, new TextDecoder().decode(entry.bytes));
     }
     return { count: entries.length, account: account };

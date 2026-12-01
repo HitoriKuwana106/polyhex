@@ -593,6 +593,12 @@
     }
 
     PH.store.load();
+    /* The Data/ files are the durable copy of the account layer. A browser that
+       cleared its store, or a phone that cut a save short, finds its challenges,
+       habits and journal index here before anything draws them. */
+    if (PH.data && PH.data.restore) {
+      try { await PH.data.restore(); } catch (e) { /* the account layer still works */ }
+    }
     /* Journals are files first: teach the cached list about every entry that is
        already on disk before anything draws it, so a fresh browser session does
        not look like the journals were wiped. */
@@ -610,6 +616,9 @@
     renderProfileChip();
     PH.scoring.refreshStreakNotice();
     PH.pages.challenges.reconcile();
+    if (PH.data && PH.data.start) {
+      try { await PH.data.start(); } catch (e) { console.error('Data files could not be started', e); }
+    }
     renderRoute();
     hideBoot();
     startActivity();

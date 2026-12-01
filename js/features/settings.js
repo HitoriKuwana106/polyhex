@@ -142,15 +142,17 @@
         '</div>' +
         '<div class="folder-tree">' +
           '<div>&lt;Root&gt;/</div>' +
-          PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/ <span>' + (dir === 'Poly Notes' ? 'Markdown vault' : dir === 'Journals' ? 'entries + images' : dir === 'Challenge History' ? 'finished challenges' : dir === 'Media' ? 'uploads' : 'snapshots') + '</span></div>'; }).join('') +
+          PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/ <span>' + (dir === 'Poly Notes' ? 'one folder per space' : dir === 'Journals' ? 'entries + images' : dir === 'Challenge History' ? 'finished challenges' : dir === 'Data' ? 'challenges, habits, journals' : dir === 'Media' ? 'uploads' : 'snapshots') + '</span></div>'; }).join('') +
         '</div>' +
       '</div>' +
       '<div class="flex wrap mt-3" style="gap:6px">' +
         '<button class="btn sm outline" data-storage-export>' + PH.icon('download', 'ico-sm') + 'Export zip</button>' +
         '<button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button>' +
+        '<button class="btn sm outline" data-private-export>' + PH.icon('download', 'ico-sm') + 'Download private copy</button>' +
+        '<button class="btn sm outline" data-private-import>' + PH.icon('upload', 'ico-sm') + 'Restore private copy</button>' +
         '<button class="btn sm outline" data-media-library>' + PH.icon('image', 'ico-sm') + 'Manage images</button>' +
       '</div>' +
-      '<p class="hint mt-2">Notes and journals never leave this folder. Account data (challenges, themes, the journal index) stays in your workspace.</p>' +
+      '<p class="hint mt-2">Notes and journals never leave this folder. Challenges, habits and the journal index are also written to Data/ as files, so a cleared browser store or a fresh install finds them again. “Download private copy” carries the copy behind your folder to another device.</p>' +
       (st.fallback
         ? '<p class="hint mt-2" style="color:var(--warning)">“' + U.escapeHTML(st.lostFolder || 'Your folder') + '” is not connected right now, so notes are being written to private app storage. ' +
           '<button class="link-btn accent" data-storage-reconnect>Reconnect the folder</button></p>'
@@ -222,6 +224,30 @@
           PH.ui.toast('Exported ' + count + ' files as a zip.', 'ok');
         } catch (error) { PH.ui.toast(error.message, 'err'); }
         btn.disabled = false;
+      };
+    });
+    root.querySelectorAll('[data-private-export]').forEach(function (btn) {
+      btn.onclick = async function () {
+        btn.disabled = true;
+        try {
+          const count = await PH.storage.exportZip(PH.store.exportAccount(), { private: true });
+          PH.ui.toast('Downloaded the private copy (' + count + ' files). Restore it in the app with “Restore private copy”.', 'ok');
+        } catch (error) { PH.ui.toast(error.message, 'err'); }
+        btn.disabled = false;
+      };
+    });
+    root.querySelectorAll('[data-private-import]').forEach(function (btn) {
+      btn.onclick = async function () {
+        const files = await PH.ui.pickFiles('.zip,application/zip');
+        if (!files.length) return;
+        try {
+          const result = await PH.storage.importZip(files[0], { private: true });
+          if (result.account) PH.store.importAccount(result.account);
+          PH.ui.toast('Restored ' + result.count + ' files into private app storage.', 'ok');
+          if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
+          PH.refresh();
+          renderDrawer();
+        } catch (error) { PH.ui.toast('Restore failed: ' + error.message, 'err'); }
       };
     });
     root.querySelectorAll('[data-storage-import]').forEach(function (btn) {
@@ -309,7 +335,17 @@
         '<button class="btn sm outline" data-workspace-export>' + PH.icon('download', 'ico-sm') + 'Export workspace</button>' +
         '<button class="btn sm outline" data-workspace-import>' + PH.icon('upload', 'ico-sm') + 'Import workspace</button>' +
       '</div>' +
-      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small workspace file (challenges, habits, routines, quotes, settings). Import reads it on the other device. Export/Import zip additionally carries notes, journals and images.</p>';
+      '<label class="form-label" style="margin-top:14px">Hobbies &amp; habits</label>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm outline" data-data-export="hobbies">' + PH.icon('download', 'ico-sm') + 'Export hobbies &amp; habits</button>' +
+        '<button class="btn sm outline" data-data-import="hobbies">' + PH.icon('upload', 'ico-sm') + 'Import hobbies &amp; habits</button>' +
+      '</div>' +
+      '<label class="form-label" style="margin-top:14px">Challenges</label>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm outline" data-data-export="challenges">' + PH.icon('download', 'ico-sm') + 'Export challenges</button>' +
+        '<button class="btn sm outline" data-data-import="challenges">' + PH.icon('upload', 'ico-sm') + 'Import challenges</button>' +
+      '</div>' +
+      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small file (challenges, or habits and routines with their goals). In the app it is saved into your PolyHex folder, so either shell can import it; an import only adds what is missing and never replaces what is already here. Export/Import zip additionally carries notes, journals, images and the Data/ files.</p>';
   }
 
   function appSectionHtml() {
@@ -371,9 +407,49 @@
     } catch (error) { PH.ui.toast('Import failed: ' + error.message, 'err'); }
   }
 
+  /* A data file is small and readable, and it is the same shape whether it is
+     written into the folder or downloaded: the other shell imports it as is. */
+  async function exportData(kind) {
+    if (!PH.data) return;
+    const name = 'polyhex-' + kind + '-' + U.todayKey() + '.json';
+    const text = JSON.stringify(PH.data.bundle(kind), null, 2);
+    const st = PH.storage.state();
+    if (st.ready && (st.kind === 'saf' || st.kind === 'folder')) {
+      try {
+        await PH.storage.writeFile(name, text);
+        PH.ui.toast('Saved “' + name + '” in your PolyHex folder. Import it on the other device.', 'ok');
+        loadStats();
+        return;
+      } catch (error) { /* a download still works */ }
+    }
+    U.downloadBlob(new Blob([text], { type: 'application/json' }), name);
+    PH.ui.toast('Downloaded “' + name + '”. Import it on the other device.', 'ok');
+  }
+
+  async function importData(kind) {
+    if (!PH.data) return;
+    const files = await PH.ui.pickFiles('.json,application/json');
+    if (!files.length) return;
+    try {
+      const parsed = JSON.parse(await U.readFileText(files[0]));
+      const added = PH.data.importKind(kind, parsed);
+      PH.ui.toast(added
+        ? 'Added ' + added + (added === 1 ? ' item' : ' items') + '. Nothing already here was replaced.'
+        : 'Everything in that file is already here.', 'ok');
+      PH.refresh();
+      renderDrawer();
+    } catch (error) { PH.ui.toast('Import failed: ' + error.message, 'err'); }
+  }
+
   function bindApp(root) {
     root.querySelectorAll('[data-workspace-export]').forEach(function (btn) { btn.onclick = exportWorkspace; });
     root.querySelectorAll('[data-workspace-import]').forEach(function (btn) { btn.onclick = importWorkspace; });
+    root.querySelectorAll('[data-data-export]').forEach(function (btn) {
+      btn.onclick = function () { exportData(btn.dataset.dataExport); };
+    });
+    root.querySelectorAll('[data-data-import]').forEach(function (btn) {
+      btn.onclick = function () { importData(btn.dataset.dataImport); };
+    });
     const button = root.querySelector('[data-install-app]');
     if (!button) return;
     const hint = root.querySelector('#install-hint');

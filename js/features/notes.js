@@ -88,11 +88,28 @@
         if (child === nested || keep.has(child)) continue;
         /* Journals and Media are app folders, not notes. Filing them inside a
            space is what made journal files look deleted after the update. */
-        if (/^(journals|media|backups|challenge history|assets)$/i.test(entry.name)) continue;
+        if (/^(journals|media|backups|challenge history|data)$/i.test(entry.name)) continue;
         try { await PH.storage.movePath(child, nested); }
         catch (error) { console.error('Poly Notes: could not move vault entry', child, error); }
       }
       first.folder = nested;
+    }
+
+    /* A build in between filed a whole vault inside the first space, so the
+       folder read “Poly Notes / Poly Notes”. Everything inside belongs to the
+       space around it, so it moves up one level and the inner folder goes. */
+    for (const space of list) {
+      if (!space.folder || space.folder === VAULT) continue;
+      const inner = space.folder + '/' + VAULT;
+      let innerEntries = [];
+      try { innerEntries = await PH.storage.readDir(inner); } catch (error) { continue; }
+      for (const entry of innerEntries) {
+        if (!entry || !entry.name || entry.name.charAt(0) === '.') continue;
+        if (/^(journals|media|backups|challenge history|data)$/i.test(entry.name)) continue;
+        try { await PH.storage.movePath(inner + '/' + entry.name, space.folder); }
+        catch (error) { console.error('Poly Notes: could not flatten', entry.name, error); }
+      }
+      try { await PH.storage.remove(inner); } catch (error) { /* still holds something */ }
     }
 
     /* A space folder has to exist before it can be read, and an empty folder
@@ -170,7 +187,7 @@
   /* An entry that belongs to the user rather than to the app scaffolding. */
   function noteLikeEntry(entry) {
     if (!entry || !entry.name || entry.name.charAt(0) === '.') return false;
-    if (/^(journals|media|backups|challenge history|assets|spaces)$/i.test(entry.name)) return false;
+          if (/^(journals|media|backups|challenge history|assets|spaces|data)$/i.test(entry.name)) return false;
     if (entry.kind === 'directory') return true;
     return /\.(md|markdown|txt|jpe?g|png|webp|gif|pdf)$/i.test(entry.name);
   }
@@ -211,6 +228,11 @@
        root: the one-time move stopped part-way. Show them where they are. */
     let leftovers = [];
     try { leftovers = (await PH.storage.readDir(VAULT)).filter(noteLikeEntry); } catch (e) { return; }
+    /* A space folder sitting inside Poly Notes is the layout, not a leftover.
+       Counting it as one made the space open the vault root instead, so the
+       explorer showed “Main” as a folder inside itself. */
+    const owned = new Set(spacesList().map(function (space) { return space.folder; }));
+    leftovers = leftovers.filter(function (entry) { return !owned.has(VAULT + '/' + entry.name); });
     if (leftovers.length) await openVaultRootAsSpace();
   }
 
