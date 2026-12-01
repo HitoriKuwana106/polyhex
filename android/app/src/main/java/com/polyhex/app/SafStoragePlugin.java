@@ -322,11 +322,42 @@ public class SafStoragePlugin extends Plugin {
         }
     }
 
+    /* fileAt() answers null for a folder, so deleting one used to be a silent
+       no-op: a move copied everything and left the original behind, and every
+       launch made another “Name 2” copy of it. Folders are removed here, and
+       recursively, so a move really moves. */
     @PluginMethod
     public void remove(PluginCall call) {
-        DocumentFile file = fileAt(call.getString("path", ""), false);
-        if (file != null) file.delete();
-        call.resolve();
+        String path = call.getString("path", "");
+        if (parts(path).length == 0) {
+            call.resolve();
+            return;
+        }
+        DocumentFile dir = dirAt(path, false);
+        if (dir != null) {
+            if (deleteTree(dir)) call.resolve();
+            else call.reject("Could not delete " + nameOf(path));
+            return;
+        }
+        DocumentFile file = fileAt(path, false);
+        if (file == null) {
+            call.resolve();
+            return;
+        }
+        if (file.delete()) call.resolve();
+        else call.reject("Could not delete " + nameOf(path));
+    }
+
+    private boolean deleteTree(DocumentFile target) {
+        if (target.isDirectory()) {
+            DocumentFile[] children = target.listFiles();
+            for (DocumentFile child : children) deleteTree(child);
+        }
+        try {
+            return target.delete();
+        } catch (Exception error) {
+            return false;
+        }
     }
 
     @PluginMethod

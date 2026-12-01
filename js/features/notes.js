@@ -42,6 +42,77 @@
   function vaultRoot() { return activeSpace().folder; }
 
   /* ---------------------------- spaces on disk ----------------------------- */
+  const TEXT_FILE = /\.(md|markdown|txt|json|csv|tsv|html?|css|js|mjs|cjs|svg|xml|ya?ml|nomedia|webmanifest)$/i;
+
+  /* Copies only what the destination is missing, so an interrupted move can be
+     finished later without overwriting anything. */
+  async function copyMissing(from, to) {
+    async function walk(src, dst) {
+      let entries = [];
+      try { entries = await PH.storage.readDir(src); } catch (error) { return; }
+      for (const entry of entries) {
+        if (!entry.name || entry.name.charAt(0) === '.') continue;
+        const childSrc = src + '/' + entry.name;
+        const childDst = dst + '/' + entry.name;
+        if (entry.kind === 'directory') { await walk(childSrc, childDst); continue; }
+        try {
+          if (await PH.storage.exists(childDst)) continue;
+          if (TEXT_FILE.test(entry.name)) await PH.storage.writeFile(childDst, await PH.storage.readFile(childSrc));
+          else await PH.storage.writeBinary(childDst, await PH.storage.readBlob(childSrc));
+        } catch (error) { console.error('Poly Notes: could not copy', childSrc, error); }
+      }
+    }
+    await walk(from, to);
+  }
+
+  /* Moving a root entry into a space. A folder the space already has is merged
+     into instead of renamed to “Name 2”: the folder delete used to be a no-op
+     on Android, so every launch copied the leftovers again and the space filled
+     with numbered twins. */
+  async function moveIntoSpace(from, destDir) {
+    const name = from.split('/').pop() || '';
+    const dest = destDir + '/' + name;
+    if (!(await PH.storage.stat(dest))) return PH.storage.movePath(from, destDir);
+    if ((await PH.storage.stat(from)) === 'directory') {
+      await copyMissing(from, dest);
+      try { await PH.storage.remove(from); }
+      catch (error) { console.error('Poly Notes: could not remove', from, error); }
+      return { to: dest, merged: true };
+    }
+    /* A file of that name keeps the file-manager rule: the newer copy gets a
+       new name, and nothing already there is overwritten. */
+    return PH.storage.movePath(from, destDir);
+  }
+
+  /* “Finance 2” beside “Finance” is a copy an older build made because it could
+     not delete the source. It goes only when every file inside it already
+     exists in the original, so a folder the user added something to stays. */
+  async function dropDuplicateFolders(space) {
+    let entries = [];
+    try { entries = await PH.storage.readDir(space.folder); } catch (error) { return 0; }
+    let removed = 0;
+    for (const entry of entries) {
+      if (entry.kind !== 'directory') continue;
+      const match = entry.name.match(/^(.*) (\d+)$/);
+      if (!match) continue;
+      const base = space.folder + '/' + match[1];
+      const dup = space.folder + '/' + entry.name;
+      if ((await PH.storage.stat(base)) !== 'directory') continue;
+      let files = [];
+      try { files = await PH.storage.listFiles(dup); } catch (error) { continue; }
+      let covered = true;
+      for (const file of files) {
+        if (file.endsWith('/.nomedia')) continue;
+        const rel = file.slice(dup.length + 1);
+        if (!(await PH.storage.exists(base + '/' + rel))) { covered = false; break; }
+      }
+      if (!covered) continue;
+      try { await PH.storage.remove(dup); removed += 1; }
+      catch (error) { console.error('Poly Notes: could not remove duplicate', dup, error); }
+    }
+    return removed;
+  }
+
   /* Older builds put the first space at the Poly Notes root and every later
      space in a sibling "Spaces" folder, so Poly Notes was a mixture of notes,
      an assets folder and spaces. This moves each space to its own folder
@@ -64,7 +135,7 @@
           if (space) space.folder = dest;
           continue;
         }
-        const moved = await PH.storage.movePath(from, VAULT);
+        const moved = await moveIntoSpace(from, VAULT);
         if (space) space.folder = moved.to;
       } catch (error) { console.error('Poly Notes: could not move space folder', from, error); }
     }
@@ -89,7 +160,7 @@
         /* Journals and Media are app folders, not notes. Filing them inside a
            space is what made journal files look deleted after the update. */
         if (/^(journals|media|backups|challenge history|data)$/i.test(entry.name)) continue;
-        try { await PH.storage.movePath(child, nested); }
+        try { await moveIntoSpace(child, nested); }
         catch (error) { console.error('Poly Notes: could not move vault entry', child, error); }
       }
       first.folder = nested;
@@ -106,7 +177,7 @@
       for (const entry of innerEntries) {
         if (!entry || !entry.name || entry.name.charAt(0) === '.') continue;
         if (/^(journals|media|backups|challenge history|data)$/i.test(entry.name)) continue;
-        try { await PH.storage.movePath(inner + '/' + entry.name, space.folder); }
+        try { await moveIntoSpace(inner + '/' + entry.name, space.folder); }
         catch (error) { console.error('Poly Notes: could not flatten', entry.name, error); }
       }
       try { await PH.storage.remove(inner); } catch (error) { /* still holds something */ }
@@ -163,6 +234,21 @@
       if (!entry.name || entry.name.charAt(0) === '.') continue;
       const child = VAULT + '/' + entry.name;
       if (known.has(child)) continue;
+      /* A build in between filed a whole vault inside the space. Its contents
+         belong to the space, so they move up one level and the inner folder
+         goes, rather than the space gaining a folder called “Poly Notes”. */
+      if (entry.kind === 'directory' && entry.name.toLowerCase() === VAULT.toLowerCase()) {
+        let inner = [];
+        try { inner = await PH.storage.readDir(child); } catch (error) { inner = []; }
+        for (const item of inner) {
+          if (!item.name || item.name.charAt(0) === '.') continue;
+          if (/^(journals|media|backups|challenge history|data)$/i.test(item.name)) continue;
+          try { await moveIntoSpace(child + '/' + item.name, dest); moved += 1; }
+          catch (error) { console.error('Poly Notes: could not flatten', item.name, error); }
+        }
+        try { await PH.storage.remove(child); } catch (error) { /* still holds something */ }
+        continue;
+      }
       /* Journals, Media and Backups are app folders, not notes. They are left
          where they are: every reader resolves a file by name, so their content
          opens from the old folder without a risky move. */
@@ -170,7 +256,7 @@
       if (entry.kind !== 'directory' && !/\.(md|markdown|txt|jpe?g|png|webp|gif|pdf)$/i.test(entry.name)) continue;
       try {
         await PH.storage.mkdir(dest);
-        const result = await PH.storage.movePath(child, dest);
+        const result = await moveIntoSpace(child, dest);
         if (result && !result.unchanged) moved += 1;
       } catch (error) { console.error('Poly Notes: could not recover', child, error); }
     }
@@ -2809,6 +2895,9 @@
     if (!moduleState.recovered) {
       moduleState.recovered = true;
       try { await recoverVaultEntries(); } catch (e) { console.error('Poly Notes: recovery failed', e); }
+      for (const space of spacesList()) {
+        try { await dropDuplicateFolders(space); } catch (e) { /* a copy simply stays */ }
+      }
     }
     el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';    PH.hydrateIcons(el);
     bindShell(el);
