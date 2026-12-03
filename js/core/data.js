@@ -5,7 +5,12 @@
    the durable copy: they are written into the same root folder as the notes, so
    they land in a picked folder, in private app storage, and in an exported zip.
    At boot a file is read back only when the account layer has nothing to show,
-   so nothing is ever overwritten with an older copy. */
+   so nothing is ever overwritten with an older copy.
+
+   Data/analysis.json is the Analysis page in file form: every hobby, every
+   habit, the logged hours, the completed count and the section (mind, body,
+   soul) each one sits in. The challenges travel with it, because the hours in
+   Analysis are counted from the challenges' weekly plans. */
 (function () {
   'use strict';
   const PH = (window.PH = window.PH || {});
@@ -13,23 +18,29 @@
 
   const DIR = 'Data';
   const FORMAT = 'polyhex.data.v1';
-  const KINDS = ['challenges', 'hobbies', 'journals', 'profile'];
+  const KINDS = ['challenges', 'hobbies', 'journals', 'profile', 'analysis'];
+  const SECTIONS = ['mind', 'body', 'soul'];
   const FILES = {
     challenges: DIR + '/challenges.json',
     hobbies: DIR + '/hobbies.json',
     journals: DIR + '/journals.json',
     profile: DIR + '/profile.json',
+    analysis: DIR + '/analysis.json',
   };
 
   let timer = null;
   let started = false;
 
   function ready() { return !!(PH.storage && PH.storage.state().ready); }
+  function hoursOf(seconds) { return Math.round((Math.max(0, seconds || 0) / 3600) * 10) / 10; }
 
   function snapshot(kind) {
     const s = PH.state;
     if (kind === 'challenges') {
-      return { challenges: s.challenges || [], categories: s.categories || [] };
+      return {
+        challenges: s.challenges || [],
+        categories: s.categories || [],
+      };
     }
     if (kind === 'hobbies') {
       return {
@@ -43,12 +54,113 @@
     if (kind === 'journals') {
       return { entries: s.journals || [] };
     }
+    if (kind === 'analysis') {
+      return analysisSnapshot();
+    }
     return {
       profile: s.profile || null,
       theme: s.theme || {},
       spaces: s.spaces || [],
       activeSpaceId: s.activeSpaceId || null,
       settings: s.settings || {},
+    };
+  }
+
+  /* ------------------------------- analysis -------------------------------- */
+  /* Everything the Analysis page shows, in one object: habits and hobbies with
+     their section, the hours behind them, the completion count and the totals.
+     `sections` answers “where was this placed — mind, body or soul”. */
+  function analysisSnapshot() {
+    const s = PH.state;
+    const scoring = PH.scoring || {};
+    const rows = new Map();
+
+    function habitRow(name, section, categoryId, source) {
+      const key = String(section || 'mind') + '|' + String(name || '').toLowerCase();
+      let row = rows.get(key);
+      if (!row) {
+        row = {
+          name: name, section: section || 'mind', categoryId: categoryId || '',
+          category: '', seconds: 0, hours: 0, completions: 0, source: source || 'challenge',
+        };
+        rows.set(key, row);
+      }
+      if (categoryId && !row.categoryId) row.categoryId = categoryId;
+      return row;
+    }
+
+    (s.challenges || []).forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        (challenge.weekPlans[week] || []).forEach(function (habit) {
+          const category = PH.store.categoryById(habit.categoryId);
+          const section = habit.section || (category && category.section) || challenge.section || 'mind';
+          const row = habitRow(habit.name, section, habit.categoryId, 'challenge');
+          if (scoring.habitTime) row.seconds += scoring.habitTime(challenge, Number(week), habit);
+        });
+      });
+    });
+
+    (s.routines || []).forEach(function (routine) {
+      const category = PH.store.categoryById(routine.categoryId);
+      const section = routine.section || (category && category.section) || 'mind';
+      habitRow(routine.name, section, routine.categoryId, 'routine');
+    });
+
+    const habits = Array.from(rows.values()).map(function (row) {
+      const category = PH.store.categoryById(row.categoryId);
+      row.category = category ? category.name : '';
+      row.seconds = Math.round(row.seconds);
+      row.hours = hoursOf(row.seconds);
+      row.completions = scoring.habitCompletions ? scoring.habitCompletions(row.name) : 0;
+      return row;
+    }).sort(function (a, b) { return b.seconds - a.seconds; });
+
+    const hobbies = (s.categories || []).map(function (category) {
+      const seconds = scoring.categoryTime ? Math.round(scoring.categoryTime(category.id)) : 0;
+      return {
+        id: category.id,
+        name: category.name,
+        section: category.section || 'mind',
+        color: category.color || '',
+        seconds: seconds,
+        hours: hoursOf(seconds),
+        habits: habits.filter(function (habit) { return habit.categoryId === category.id; }),
+      };
+    });
+
+    const sections = {};
+    SECTIONS.forEach(function (section) {
+      const ownHabits = habits.filter(function (habit) { return habit.section === section; });
+      const ownHobbies = hobbies.filter(function (hobby) { return hobby.section === section; });
+      const seconds = ownHabits.reduce(function (sum, habit) { return sum + habit.seconds; }, 0);
+      sections[section] = {
+        habits: ownHabits,
+        hobbies: ownHobbies,
+        seconds: seconds,
+        hours: hoursOf(seconds),
+      };
+    });
+
+    const totalSeconds = habits.reduce(function (sum, habit) { return sum + habit.seconds; }, 0);
+    return {
+      generatedAt: new Date().toISOString(),
+      sections: sections,
+      habits: habits,
+      hobbies: hobbies,
+      totals: {
+        seconds: totalSeconds,
+        hours: hoursOf(totalSeconds),
+        habits: habits.length,
+        hobbies: hobbies.length,
+        sections: { mind: sections.mind.hours, body: sections.body.hours, soul: sections.soul.hours },
+      },
+      /* The source rows travel too, so importing this file into the other
+         shell rebuilds the same Analysis instead of only its numbers. */
+      categories: s.categories || [],
+      routines: s.routines || [],
+      goals: s.goals || { mind: [], body: [], soul: [] },
+      descriptions: s.descriptions || {},
+      challenges: s.challenges || [],
     };
   }
 
@@ -108,6 +220,134 @@
     return !saved || !mine || saved === mine;
   }
 
+  /* ------------------------------- merging --------------------------------- */
+  /* Every merge below only adds what is missing. A file from another device must
+     never delete work that is already here. */
+  function mergeCategories(list) {
+    const s = PH.state;
+    if (!Array.isArray(s.categories)) s.categories = [];
+    const byName = new Map();
+    s.categories.forEach(function (category) {
+      byName.set(String(category && category.name || '').toLowerCase().trim(), category);
+    });
+    let added = 0;
+    (Array.isArray(list) ? list : []).forEach(function (category) {
+      if (!category || !category.name) return;
+      const key = String(category.name).toLowerCase().trim();
+      if (!key) return;
+      const existing = byName.get(key);
+      if (existing) {
+        /* A category that is already here keeps its identity; a missing section
+           or colour is filled in from the incoming copy. */
+        if (!existing.section && category.section) existing.section = category.section;
+        if (!existing.color && category.color) existing.color = category.color;
+        return;
+      }
+      const copy = Object.assign({}, category);
+      if (!copy.id) copy.id = U.uid('category');
+      if (!copy.section) copy.section = 'mind';
+      s.categories.push(copy);
+      byName.set(key, copy);
+      added += 1;
+    });
+    return added;
+  }
+
+  function mergeRoutines(list) {
+    const s = PH.state;
+    if (!Array.isArray(s.routines)) s.routines = [];
+    const seen = new Set(s.routines.map(function (routine) { return String(routine && routine.name || '').toLowerCase().trim(); }));
+    let added = 0;
+    (Array.isArray(list) ? list : []).forEach(function (routine) {
+      const key = String(routine && routine.name || '').toLowerCase().trim();
+      if (!routine || !key || seen.has(key)) return;
+      seen.add(key);
+      const copy = Object.assign({}, routine);
+      if (!copy.id) copy.id = U.uid('routine');
+      s.routines.push(copy);
+      added += 1;
+    });
+    return added;
+  }
+
+  function mergeGoals(goals) {
+    if (!goals || typeof goals !== 'object') return 0;
+    const s = PH.state;
+    if (!s.goals || typeof s.goals !== 'object') s.goals = { mind: [], body: [], soul: [] };
+    let added = 0;
+    SECTIONS.forEach(function (section) {
+      if (!Array.isArray(s.goals[section])) s.goals[section] = [];
+      const names = new Set(s.goals[section].map(function (goal) {
+        return String(goal && (goal.text || goal.name || goal.title) || '').toLowerCase().trim();
+      }));
+      (Array.isArray(goals[section]) ? goals[section] : []).forEach(function (goal) {
+        const key = String(goal && (goal.text || goal.name || goal.title) || '').toLowerCase().trim();
+        if (!goal || !key || names.has(key)) return;
+        names.add(key);
+        const copy = Object.assign({}, goal);
+        if (!copy.id) copy.id = U.uid('goal');
+        s.goals[section].push(copy);
+        added += 1;
+      });
+    });
+    return added;
+  }
+
+  function mergeDescriptions(descriptions) {
+    if (!descriptions || typeof descriptions !== 'object') return 0;
+    const s = PH.state;
+    if (!s.descriptions || typeof s.descriptions !== 'object') s.descriptions = { mind: '', body: '', soul: '' };
+    let added = 0;
+    SECTIONS.forEach(function (section) {
+      const incoming = String(descriptions[section] || '').trim();
+      if (!incoming) return;
+      if (String(s.descriptions[section] || '').trim()) return;
+      s.descriptions[section] = incoming;
+      added += 1;
+    });
+    return added;
+  }
+
+  function challengeSignature(challenge) {
+    if (!challenge) return '';
+    const start = challenge.start ? U.dateKey(new Date(challenge.start)) : '';
+    return String(challenge.title || '').toLowerCase().trim() + '|' + start;
+  }
+
+  function mergeChallenges(list) {
+    const s = PH.state;
+    if (!Array.isArray(s.challenges)) s.challenges = [];
+    const ids = new Set(s.challenges.map(function (challenge) { return challenge && challenge.id; }));
+    const signatures = new Set(s.challenges.map(challengeSignature).filter(Boolean));
+    let added = 0;
+    (Array.isArray(list) ? list : []).forEach(function (challenge) {
+      if (!challenge || typeof challenge !== 'object') return;
+      if (challenge.id && ids.has(challenge.id)) return;
+      const signature = challengeSignature(challenge);
+      /* The same challenge exported from another device can carry a different
+         id; its title and start date are what identify it. */
+      if (signature && signatures.has(signature)) return;
+      const copy = Object.assign({}, challenge);
+      if (!copy.id) copy.id = U.uid('challenge');
+      ids.add(copy.id);
+      if (signature) signatures.add(signature);
+      s.challenges.push(copy);
+      added += 1;
+    });
+    return added;
+  }
+
+  function mergeAnalysis(data) {
+    const source = data && typeof data === 'object' ? data : {};
+    let added = 0;
+    added += mergeCategories(source.categories);
+    added += mergeRoutines(source.routines);
+    added += mergeGoals(source.goals);
+    added += mergeDescriptions(source.descriptions);
+    added += mergeChallenges(source.challenges);
+    return added;
+  }
+
   /* Only a gap is filled: an empty account adopts the file, a populated one is
      left alone. That is what makes a cleared browser store or a reinstalled app
      find its challenges again without letting an old file undo newer work. */
@@ -135,7 +375,7 @@
         s.categories = data.categories;
       }
       if (data.goals && typeof data.goals === 'object') {
-        const empty = !['mind', 'body', 'soul'].some(function (key) {
+        const empty = !SECTIONS.some(function (key) {
           return (s.goals && s.goals[key] || []).length;
         });
         if (empty) s.goals = data.goals;
@@ -148,6 +388,16 @@
         s.journals = entries;
         adopted += entries.length;
       }
+    }
+    /* The analysis file is the fallback for a workspace whose Analysis is still
+       empty: a file copied from the other shell fills it in, challenges and all,
+       so the hours match the habits they came from. */
+    const analysisEmpty = !(s.categories || []).length && !(s.routines || []).length
+      && !SECTIONS.some(function (key) { return (s.goals && s.goals[key] || []).length; })
+      && !SECTIONS.some(function (key) { return String((s.descriptions || {})[key] || '').trim(); });
+    if (analysisEmpty) {
+      const file = await readFileJSON(FILES.analysis);
+      if (sameWorkspace(file) && file && file.data) adopted += mergeAnalysis(file.data);
     }
     if (adopted) {
       PH.store.saveNow();
@@ -181,50 +431,20 @@
 
   function bundle(kind) {
     const out = { format: 'polyhex.' + kind + '.v1', exportedAt: new Date().toISOString(), workspace: (PH.state.profile && PH.state.profile.name) || '' };
-    if (kind === 'challenges') out.challenges = PH.state.challenges || [];
-    else if (kind === 'hobbies') Object.assign(out, snapshot('hobbies'));
+    if (kind === 'challenges') {
+      out.challenges = PH.state.challenges || [];
+      /* Hobbies travel with the challenges: a habit's hours only appear in
+         Analysis when its category exists there too. */
+      out.categories = PH.state.categories || [];
+    } else if (kind === 'hobbies') Object.assign(out, snapshot('hobbies'));
     else if (kind === 'journals') out.entries = PH.state.journals || [];
+    else if (kind === 'analysis') Object.assign(out, analysisSnapshot());
     return out;
   }
 
-  /* Merging never deletes: a habit or challenge already on this device keeps
-     its place, and only names it does not have are added. */
   function importHobbies(payload) {
     const data = unwrap(payload);
-    const s = PH.state;
-    if (!Array.isArray(s.routines)) s.routines = [];
-    if (!Array.isArray(s.categories)) s.categories = [];
-    if (!s.goals || typeof s.goals !== 'object') s.goals = { mind: [], body: [], soul: [] };
-    let added = 0;
-    const seen = new Set(s.routines.map(function (r) { return String(r.name || '').toLowerCase().trim(); }));
-    (data.routines || []).forEach(function (routine) {
-      const key = String(routine && routine.name || '').toLowerCase().trim();
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      s.routines.push(routine);
-      added += 1;
-    });
-    const seenCat = new Set(s.categories.map(function (c) { return String(c.name || '').toLowerCase().trim(); }));
-    (data.categories || []).forEach(function (category) {
-      const key = String(category && category.name || '').toLowerCase().trim();
-      if (!key || seenCat.has(key)) return;
-      seenCat.add(key);
-      s.categories.push(category);
-      added += 1;
-    });
-    if (data.goals && typeof data.goals === 'object') {
-      ['mind', 'body', 'soul'].forEach(function (section) {
-        if (!Array.isArray(s.goals[section])) s.goals[section] = [];
-        const names = new Set(s.goals[section].map(function (goal) { return String(goal.name || goal.title || '').toLowerCase(); }));
-        (data.goals[section] || []).forEach(function (goal) {
-          const key = String(goal && (goal.name || goal.title) || '').toLowerCase();
-          if (key && names.has(key)) return;
-          names.add(key);
-          s.goals[section].push(goal);
-          added += 1;
-        });
-      });
-    }
+    const added = mergeCategories(data.categories) + mergeRoutines(data.routines) + mergeGoals(data.goals);
     if (added) { PH.store.commit(); schedule(); }
     return added;
   }
@@ -232,18 +452,13 @@
   function importChallenges(payload) {
     const data = unwrap(payload);
     const list = Array.isArray(data.challenges) ? data.challenges : (Array.isArray(data) ? data : []);
-    if (!Array.isArray(PH.state.challenges)) PH.state.challenges = [];
-    const ids = new Set(PH.state.challenges.map(function (challenge) { return challenge.id; }));
-    let added = 0;
-    list.forEach(function (challenge) {
-      if (!challenge || typeof challenge !== 'object') return;
-      if (challenge.id && ids.has(challenge.id)) return;
-      const copy = Object.assign({}, challenge);
-      if (!copy.id) copy.id = U.uid('challenge');
-      ids.add(copy.id);
-      PH.state.challenges.push(copy);
-      added += 1;
-    });
+    const added = mergeCategories(data.categories) + mergeChallenges(list);
+    if (added) { PH.store.commit(); schedule(); }
+    return added;
+  }
+
+  function importAnalysis(payload) {
+    const added = mergeAnalysis(unwrap(payload));
     if (added) { PH.store.commit(); schedule(); }
     return added;
   }
@@ -251,7 +466,29 @@
   function importKind(kind, payload) {
     if (kind === 'hobbies') return importHobbies(payload);
     if (kind === 'challenges') return importChallenges(payload);
+    if (kind === 'analysis') return importAnalysis(payload);
     return 0;
+  }
+
+  /* One file, saved where the user can reach it. A real folder gets the file
+     beside the Data/ files; a browser without one gets a download instead. */
+  async function saveFile(kind) {
+    const name = 'polyhex-' + kind + '-' + U.todayKey() + '.json';
+    const text = JSON.stringify(bundle(kind), null, 2);
+    const st = PH.storage.state();
+    if (st.ready && (st.kind === 'folder' || st.kind === 'saf')) {
+      try {
+        await PH.storage.writeFile(name, text);
+        return { name: name, saved: true };
+      } catch (error) { /* a download still works */ }
+    }
+    U.downloadBlob(new Blob([text], { type: 'application/json' }), name);
+    return { name: name, saved: false };
+  }
+
+  async function importFile(kind, file) {
+    const text = await U.readFileText(file);
+    return importKind(kind, JSON.parse(text));
   }
 
   PH.data = {
@@ -259,7 +496,10 @@
     FILES: FILES,
     KINDS: KINDS,
     bundle: bundle,
+    analysis: analysisSnapshot,
     importKind: importKind,
+    importFile: importFile,
+    saveFile: saveFile,
     restore: restore,
     start: start,
     save: schedule,

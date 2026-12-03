@@ -150,6 +150,7 @@
         '<button class="btn sm outline" data-storage-import>' + PH.icon('upload', 'ico-sm') + 'Import zip</button>' +
         '<button class="btn sm outline" data-private-export>' + PH.icon('download', 'ico-sm') + 'Download private copy</button>' +
         '<button class="btn sm outline" data-private-import>' + PH.icon('upload', 'ico-sm') + 'Restore private copy</button>' +
+        '<button class="btn sm outline" data-private-transfer>' + PH.icon('folder', 'ico-sm') + 'Copy private storage into folder</button>' +
         '<button class="btn sm outline" data-media-library>' + PH.icon('image', 'ico-sm') + 'Manage images</button>' +
       '</div>' +
       '<p class="hint mt-2">Notes and journals never leave this folder. Challenges, habits and the journal index are also written to Data/ as files, so a cleared browser store or a fresh install finds them again. “Download private copy” carries the copy behind your folder to another device.</p>' +
@@ -250,6 +251,32 @@
         } catch (error) { PH.ui.toast('Restore failed: ' + error.message, 'err'); }
       };
     });
+    root.querySelectorAll('[data-private-transfer]').forEach(function (btn) {
+      btn.onclick = async function () {
+        btn.disabled = true;
+        try {
+          const st = PH.storage.state();
+          /* A folder has to exist before private storage can land in it. */
+          if (st.kind !== 'folder' && st.kind !== 'saf') {
+            await chooseFolder('both');
+            const after = PH.storage.state();
+            if (after.kind !== 'folder' && after.kind !== 'saf') {
+              btn.disabled = false;
+              return;
+            }
+          }
+          const result = await PH.storage.transferPrivate();
+          PH.ui.toast(result.copied
+            ? 'Copied ' + result.copied + (result.copied === 1 ? ' file' : ' files') + ' from private storage into “' + result.to + '”.'
+              + (result.skipped ? ' ' + result.skipped + ' were already there or could not be written.' : '')
+            : 'Everything in private storage is already in “' + result.to + '”.', 'ok');
+          if (PH.pages.notes && PH.pages.notes.loadTree) PH.pages.notes.loadTree();
+          PH.refresh();
+        } catch (error) { PH.ui.toast((error && error.message) || 'The private copy could not be moved.', 'err'); }
+        btn.disabled = false;
+        renderDrawer();
+      };
+    });
     root.querySelectorAll('[data-storage-import]').forEach(function (btn) {
       btn.onclick = async function () {
         if (!PH.storage.state().ready) { openStorageSetup(); return; }
@@ -307,14 +334,14 @@
           PH.storage.ROOT_DIRS.map(function (dir) { return '<div>&nbsp;&nbsp;' + dir + '/</div>'; }).join('') +
         '</div>' +
         '<div class="mt-4" style="display:grid;gap:8px">' +
+          '<button class="btn primary" data-connect-private>' + PH.icon('lock') + 'Use private app storage</button>' +
           (support.folder
-            ? '<button class="btn primary" data-connect-folder>' + PH.icon('folder') + 'Choose a folder on this device</button>'
-            : '<p class="hint">This browser cannot open a local folder (Safari on iOS and Firefox lack the File System Access API). Use private app storage instead.</p>') +
-          '<button class="btn outline" data-connect-private>' + PH.icon('lock') + 'Use private app storage' + (support.folder ? ' instead' : '') + '</button>' +
+            ? '<button class="btn outline" data-connect-folder>' + PH.icon('folder') + 'Choose a folder on this device instead</button>'
+            : '<p class="hint">This browser cannot open a local folder (Safari on iOS and Firefox lack the File System Access API), so private app storage is the only choice — and it is already enough.</p>') +
         '</div>' +
         '<p class="hint mt-3">' + (PH.native && PH.native.isNative()
           ? 'Android keeps the folder you pick, so it is reopened on every launch without asking again. Private app storage uses the same subfolders and adds Export and Import as zip.'
-          : 'Desktop Chrome and Edge support folders. Chrome on Android does from version 132. Private app storage uses the same subfolders and adds Export and Import as zip.') + '</p>' +
+          : 'Private app storage needs no picker and no permission, so it works on every desktop browser. A folder is optional: pick one when you want the files in Finder or Explorer, and “Copy private storage into folder” moves a private workspace there later.') + '</p>' +
         '<p class="hint mt-2">The lock is per device. Your data comes with your workspace; a new device just needs its own storage.</p>',
       actions: [{ label: 'Cancel', kind: 'ghost' }],
       onMount: function (el) {
@@ -345,7 +372,12 @@
         '<button class="btn sm outline" data-data-export="challenges">' + PH.icon('download', 'ico-sm') + 'Export challenges</button>' +
         '<button class="btn sm outline" data-data-import="challenges">' + PH.icon('upload', 'ico-sm') + 'Import challenges</button>' +
       '</div>' +
-      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small file (challenges, or habits and routines with their goals). In the app it is saved into your PolyHex folder, so either shell can import it; an import only adds what is missing and never replaces what is already here. Export/Import zip additionally carries notes, journals, images and the Data/ files.</p>';
+      '<label class="form-label" style="margin-top:14px">Analysis · hobbies, habits and hours</label>' +
+      '<div class="flex wrap" style="gap:6px">' +
+        '<button class="btn sm outline" data-data-export="analysis">' + PH.icon('download', 'ico-sm') + 'Export analysis</button>' +
+        '<button class="btn sm outline" data-data-import="analysis">' + PH.icon('upload', 'ico-sm') + 'Import analysis</button>' +
+      '</div>' +
+      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small file (challenges with their hobbies, habits and routines with their goals, or the whole Analysis with its hours and sections). In the app it is saved into your PolyHex folder, so either shell can import it; an import only adds what is missing and never replaces what is already here. Export/Import zip additionally carries notes, journals, images and the Data/ files.</p>';
   }
 
   function appSectionHtml() {
@@ -431,8 +463,10 @@
     const files = await PH.ui.pickFiles('.json,application/json');
     if (!files.length) return;
     try {
-      const parsed = JSON.parse(await U.readFileText(files[0]));
-      const added = PH.data.importKind(kind, parsed);
+      const added = await PH.data.importFile(kind, files[0]);
+      /* A challenge or an analysis file carries challenges; they have to be
+         reconciled before the page reads them. */
+      if (PH.pages.challenges && PH.pages.challenges.reconcile) PH.pages.challenges.reconcile();
       PH.ui.toast(added
         ? 'Added ' + added + (added === 1 ? ' item' : ' items') + '. Nothing already here was replaced.'
         : 'Everything in that file is already here.', 'ok');

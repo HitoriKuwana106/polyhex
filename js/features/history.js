@@ -11,6 +11,21 @@
     return 'Archived';
   }
 
+  /* History is stored beside the running challenges, so the same file brings
+     finished challenges back. An import only adds the ones this device lacks. */
+  async function importHistory() {
+    const files = await PH.ui.pickFiles('.json,application/json');
+    if (!files.length) return;
+    try {
+      const added = await PH.data.importFile('challenges', files[0]);
+      if (PH.pages.challenges && PH.pages.challenges.reconcile) PH.pages.challenges.reconcile();
+      PH.refresh();
+      PH.ui.toast(added
+        ? 'Imported ' + added + (added === 1 ? ' challenge' : ' challenges') + '. Nothing here was replaced.'
+        : 'Those challenges are already here.', 'ok');
+    } catch (error) { PH.ui.toast('Import failed: ' + ((error && error.message) || error), 'err'); }
+  }
+
   PH.pages.history = {
     render: function (el) {
       const finished = PH.store.historyChallenges();
@@ -20,6 +35,7 @@
         '<div class="page-head">' +
           '<div class="grow"><h1 class="page-title">Challenge <span class="accent-word">history</span></h1>' +
           '<p class="page-sub">Everything you finished, and everything that finished you. Kept until you delete it.</p></div>' +
+          '<div class="head-actions"><button class="btn outline" data-import-history>' + PH.icon('upload', 'ico-sm') + 'Import history</button></div>' +
         '</div>' +
         (finished.length
           ? '<div class="history-list">' + finished.map(function (challenge) {
@@ -59,6 +75,7 @@
       el.querySelectorAll('[data-view-history]').forEach(function (btn) {
         btn.onclick = function () { PH.go('history/' + btn.dataset.viewHistory); };
       });
+      el.querySelectorAll('[data-import-history]').forEach(function (btn) { btn.onclick = importHistory; });
     },
 
     renderPage: function (el, id) {

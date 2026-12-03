@@ -539,6 +539,38 @@
     });
   }
 
+  /* ------------------------- carrying Analysis across ---------------------- */
+  /* The bundle is the Analysis page in a file: every hobby, the section it sits
+     in, its habits, the hours each one logged and the challenge weeks behind
+     them. Saving it also writes Data/analysis.json, so the local folder keeps a
+     current copy, and importing it rebuilds the same cards on the other shell. */
+  async function exportAnalysis() {
+    if (!PH.data) return;
+    try {
+      await PH.data.flush();
+      const saved = await PH.data.saveFile('analysis');
+      PH.ui.toast(saved.saved
+        ? 'Saved “' + saved.name + '” in your PolyHex folder, next to Data/analysis.json.'
+        : 'Downloaded “' + saved.name + '”. Import it on the other device.', 'ok');
+    } catch (error) { PH.ui.toast('Export failed: ' + ((error && error.message) || error), 'err'); }
+  }
+
+  async function importAnalysisFile() {
+    if (!PH.data) return;
+    const files = await PH.ui.pickFiles('.json,application/json');
+    if (!files.length) return;
+    try {
+      const added = await PH.data.importFile('analysis', files[0]);
+      /* The file carries the challenges its hours came from; reconcile them
+         before the cards read the trackers. */
+      if (PH.pages.challenges && PH.pages.challenges.reconcile) PH.pages.challenges.reconcile();
+      PH.ui.toast(added
+        ? 'Imported ' + added + (added === 1 ? ' item' : ' items') + ' into Analysis. Nothing already here was replaced.'
+        : 'Everything in that file is already here.', 'ok');
+      PH.refresh();
+    } catch (error) { PH.ui.toast('Import failed: ' + ((error && error.message) || error), 'err'); }
+  }
+
   /* ---------------------------------- 3D ----------------------------------- */
   function zoneChartType(section) {
     const charts = analysis().zoneCharts || { mind: 'spider', body: 'bar', soul: 'ring' };
@@ -676,6 +708,10 @@
     });
     const enter = el.querySelector('[data-enter-3d]');
     if (enter) enter.onclick = function () { analysis().view = '3d'; PH.store.commit(); PH.refresh(); };
+    const exportBtn = el.querySelector('[data-analysis-export]');
+    if (exportBtn) exportBtn.onclick = exportAnalysis;
+    const importBtn = el.querySelector('[data-analysis-import]');
+    if (importBtn) importBtn.onclick = importAnalysisFile;
     el.querySelectorAll('[data-open-challenges]').forEach(function (btn) {
       btn.onclick = function () { PH.go('challenges'); };
     });
@@ -801,6 +837,8 @@
     const headHtml = '<div class="analysis-head">' +
       '<h1>Analysis <span>' + sectionLabel(section) + '</span></h1>' +
       '<div class="head-actions">' +
+        '<button class="btn outline" data-analysis-export>' + PH.icon('download', 'ico-sm') + 'Export analysis</button>' +
+        '<button class="btn outline" data-analysis-import>' + PH.icon('upload', 'ico-sm') + 'Import analysis</button>' +
         (!is3d ? '<button class="btn outline" data-enter-3d>' + PH.icon('hex', 'ico-sm') + 'Enter 3D</button>' : '') +
       '</div>' +
     '</div>' +

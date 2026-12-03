@@ -1948,15 +1948,35 @@
   }
 
   /* ------------------------------ challenges page --------------------------- */
+  /* A challenge file can come from the app or from another browser profile and
+     it carries both running and finished challenges. Importing never replaces
+     what is here: a challenge is skipped when its id, or its title and start
+     date, already exists. */
+  async function importChallengesFile() {
+    const files = await PH.ui.pickFiles('.json,application/json');
+    if (!files.length) return;
+    try {
+      const added = await PH.data.importFile('challenges', files[0]);
+      reconcile();
+      PH.store.commit();
+      PH.refresh();
+      PH.ui.toast(added
+        ? 'Imported ' + added + (added === 1 ? ' challenge' : ' challenges') + ', with their hobbies. Nothing here was replaced.'
+        : 'Those challenges are already here.', 'ok');
+    } catch (error) { PH.ui.toast('Import failed: ' + ((error && error.message) || error), 'err'); }
+  }
+
   function render(el) {
     el.innerHTML =
       PH.ui.storageBanner() +
       '<div class="page-head">' +
         '<div class="grow"><h1 class="page-title">Challenges</h1>' +
         '<p class="page-sub">Seven to 120 days of focused work. Track habits, items, skills and goals.</p></div>' +
+        '<div class="head-actions"><button class="btn outline" data-import-challenges>' + PH.icon('upload', 'ico-sm') + 'Import challenges</button></div>' +
       '</div>' +
       '<div id="challenges-section"></div>';
     renderSection(el.querySelector('#challenges-section'));
+    el.querySelectorAll('[data-import-challenges]').forEach(function (btn) { btn.onclick = importChallengesFile; });
   }
 
   PH.pages.challenges = {

@@ -10,7 +10,7 @@ const out = join(root, 'www');
 
 /* Only the runtime shell. Never copy node_modules, android/, tools/ or the
    user's own Backups and notes folders. */
-const ENTRIES = ['index.html', 'manifest.webmanifest', 'js', 'styles', 'assets', 'vendor'];
+const ENTRIES = ['index.html', 'manifest.webmanifest', 'sw.js', 'js', 'styles', 'assets', 'vendor'];
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });

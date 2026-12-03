@@ -557,11 +557,18 @@
       state.kind = 'opfs';
       state.name = 'Private app storage';
       try {
+        if (!(navigator.storage && navigator.storage.getDirectory)) throw new Error('no opfs');
         await ensureDirs();
         state.status = 'ready';
       } catch (e) {
-        state.status = 'error';
-        state.error = 'Private app storage is unavailable.';
+        /* A desktop browser without OPFS, or with it blocked, must still open:
+           the browser-local store is private to this site and needs no picker. */
+        state.kind = 'local';
+        state.name = 'Private browser storage';
+        if (!localStorage.getItem(VFS_KEY)) writeVFS({});
+        state.status = 'ready';
+        state.error = '';
+        try { localStorage.setItem(KIND_KEY, 'local'); } catch (e2) { /* private mode */ }
       }
     } else if (kind === 'local') {
       state.kind = 'local';
@@ -1013,6 +1020,34 @@
     return { copied: copied, skipped: skipped, folderFiles: primary.length, privateFiles: mirrored.length };
   }
 
+  /* Carry whatever lives only in private app storage into the folder that is
+     open now (or the browser-local store). Nothing in the destination is
+     overwritten, so running it twice is harmless. */
+  async function transferPrivate() {
+    if (!(await openMirror())) throw new Error('There is no private app storage on this device yet.');
+    await ensureMirrorDirs();
+    if (state.kind !== 'folder' && state.kind !== 'saf' && state.kind !== 'local') {
+      throw new Error('Open a folder first: private app storage is already where this workspace is saved.');
+    }
+    if (state.status !== 'ready') throw new Error('Set up storage first.');
+    const files = await listFrom(mirrorReadDir);
+    let copied = 0;
+    let skipped = 0;
+    for (const path of files) {
+      if (guardFile(path)) continue;
+      if (await backend().stat(path)) { skipped += 1; continue; }
+      const ext = extOf(nameOf(path));
+      try {
+        if (!ext || TEXT_EXT.test(ext)) await backend().writeFile(path, await mirrorReadFile(path));
+        else await backend().writeBinary(path, await mirrorReadBlob(path));
+      } catch (error) { skipped += 1; continue; }
+      if (!(await backend().stat(path))) { skipped += 1; continue; }
+      copied += 1;
+    }
+    forgetFileIndex();
+    return { copied: copied, skipped: skipped, files: files.length, to: state.name || 'your folder' };
+  }
+
   /* --------------------------- finding files by name ------------------------- */
   /* An update must never be able to make stored work look deleted. A journal, a
      note or a picture that was written under an older folder is still on the
@@ -1380,5 +1415,6 @@
     mode: mode,
     setMode: setMode,
     combine: combine,
+    transferPrivate: transferPrivate,
   };
 })();
