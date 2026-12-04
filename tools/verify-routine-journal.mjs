@@ -6,12 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
+// BASE=https://… checks an already-deployed copy instead of spawning the local server.
 const port = 4183 + Math.floor(Math.random() * 200);
-const server = spawn(process.execPath, ['tools/serve.mjs', String(port)], { stdio: 'ignore' });
-const base = `http://127.0.0.1:${port}`;
-for (let i = 0; i < 100; i++) {
-  await new Promise((r) => setTimeout(r, 100));
-  try { const res = await fetch(base + '/'); if (res.ok) break; } catch (e) { /* not up yet */ }
+const server = process.env.BASE ? null : spawn(process.execPath, ['tools/serve.mjs', String(port)], { stdio: 'ignore' });
+const base = process.env.BASE || `http://127.0.0.1:${port}`;
+if (!process.env.BASE) {
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try { const res = await fetch(base + '/'); if (res.ok) break; } catch (e) { /* not up yet */ }
+  }
 }
 const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -149,5 +152,5 @@ try {
   report('FAILED', String(error && error.message || error));
 } finally {
   await browser.close();
-  server.kill();
+  if (server) server.kill();
 }
