@@ -695,19 +695,16 @@
     const editing = !!routine;
     const categories = PH.state.categories;
     const habits = habitLibrary();
+    /* The same shape as the challenge habit picker: a hobby first, then the
+       habits that hobby already holds. A routine is one habit, so ticking a row
+       fills the fields below instead of keeping a selection to add later. */
+    let hobbyId = routine && routine.categoryId ? routine.categoryId : ((categories[0] || {}).id || null);
+    let picked = editing ? routine.name : '';
     PH.ui.openModal({
       title: editing ? 'Edit daily routine' : 'Add a daily routine',
       subtitle: 'A hobby you do on chosen days, outside any challenge. Routines feed the streak, the calendar and the score.',
       body:
-        (habits.length
-          ? '<div class="field"><label for="rt-habit">Choose a habit</label><div class="select-wrap"><select class="select" id="rt-habit"><option value="">Write a new one below</option>' +
-              habits.map(function (habit, index) {
-                const hobby = PH.store.categoryById(habit.categoryId);
-                return '<option value="' + index + '"' + (editing && routine.name.toLowerCase() === habit.name.toLowerCase() ? ' selected' : '') + '>' + U.escapeHTML(habit.name) +
-                  ' · ' + U.escapeHTML(PH.store.SECTION_LABELS[habit.section] || '') + (hobby ? ' · ' + U.escapeHTML(hobby.name) : '') + '</option>';
-              }).join('') +
-            '</select></div><p class="hint mt-2">An existing habit keeps its name, section and hobby. The repeat days are yours to set.</p></div>'
-          : '') +
+        '<div id="rt-picker"></div>' +
         '<div class="field"><label for="rt-name">Name</label><input class="input" id="rt-name" value="' + U.escapeHTML(editing ? routine.name : '') + '" placeholder="Evening walk" autofocus maxlength="60"></div>' +
         '<div class="form-grid">' +
           '<div class="field"><label for="rt-section">Section</label><div class="select-wrap"><select class="select" id="rt-section">' +
@@ -734,14 +731,7 @@
         { label: editing ? 'Save routine' : 'Add routine', kind: 'primary', onClick: function (el) { return submit(el); } },
       ],
       onMount: function (el) {
-        const habitPick = el.querySelector('#rt-habit');
-        if (habitPick) habitPick.onchange = function () {
-          const chosen = habits[Number(habitPick.value)];
-          if (!chosen) return;
-          el.querySelector('#rt-name').value = chosen.name;
-          el.querySelector('#rt-section').value = chosen.section;
-          el.querySelector('#rt-category').value = chosen.categoryId || '';
-        };
+        paintPicker(el);
         const all = el.querySelector('[data-all-days]');
         const boxes = Array.from(el.querySelectorAll('[data-day]'));
         const syncAll = function () { all.checked = boxes.every(function (b) { return b.checked; }); };
@@ -782,6 +772,78 @@
         }
       },
     });
+
+    /* Hobby chips, then the habits that hobby already holds — the challenge
+       picker’s layout, with one habit chosen at a time. */
+    function paintPicker(el) {
+      const box = el.querySelector('#rt-picker');
+      if (!box) return;
+      const list = PH.state.categories || [];
+      if (!hobbyId && list.length) hobbyId = list[0].id;
+      const hobby = PH.store.categoryById(hobbyId);
+      const inHobby = habits.filter(function (h) { return h.categoryId === hobbyId; });
+      box.innerHTML =
+        '<div class="field"><label>Hobby</label>' +
+          (list.length
+            ? '<div class="hobby-picker">' + list.map(function (cat) {
+                return '<button type="button" class="hobby-chip ' + (cat.id === hobbyId ? 'on' : '') + '" data-pick-hobby="' + cat.id + '">' + hobbyDot(cat.section) + U.escapeHTML(cat.name) + '</button>';
+              }).join('') + '</div>'
+            : '<p class="tiny muted">No hobbies yet. Create the first one.</p>') +
+          '<button type="button" class="link-btn mt-2" data-new-hobby>' + PH.icon('plus', 'ico-sm') + 'New hobby</button>' +
+          '<div id="rt-new-hobby" hidden class="subform">' +
+            '<div class="form-grid">' +
+              '<div class="field"><label for="rt-hobby-name">Hobby name</label><input class="input" id="rt-hobby-name" placeholder="Piano" maxlength="32"></div>' +
+              '<div class="field"><label for="rt-hobby-section">Section</label><div class="select-wrap"><select class="select" id="rt-hobby-section">' +
+                PH.store.SECTIONS.map(function (s) { return '<option value="' + s + '">' + PH.store.SECTION_LABELS[s] + '</option>'; }).join('') +
+              '</select></div></div>' +
+            '</div>' +
+            '<button type="button" class="btn sm outline mt-2" data-create-hobby>Create hobby</button>' +
+          '</div>' +
+        '</div>' +
+        (hobby
+          ? '<div class="field"><label>Existing habits in ' + U.escapeHTML(hobby.name) + '</label>' +
+              (inHobby.length
+                ? '<div class="habit-picker">' + inHobby.map(function (habit) {
+                    const taken = (PH.state.routines || []).some(function (r) { return r.name.toLowerCase() === habit.name.toLowerCase() && (!editing || r.id !== routine.id); });
+                    return '<label class="check-row' + (taken ? ' off' : '') + '"><input type="checkbox" data-pick-habit="' + U.escapeHTML(habit.name) + '"' + (taken ? ' disabled' : '') + (picked === habit.name ? ' checked' : '') + '>' +
+                      '<span>' + U.escapeHTML(habit.name) + (habit.hours ? ' · ' + U.hours(habit.hours * 3600) : '') + '</span>' + (taken ? '<em>Already added</em>' : '') + '</label>';
+                  }).join('') + '</div>' +
+                  '<p class="hint mt-2">An existing habit keeps its name, section and hobby. The repeat days are yours to set.</p>'
+                : '<p class="tiny muted">No habits in this hobby yet. Name a new one below.</p>') +
+            '</div>'
+          : '');
+      box.querySelectorAll('[data-pick-hobby]').forEach(function (btn) {
+        btn.onclick = function () { hobbyId = btn.dataset.pickHobby; paintPicker(el); };
+      });
+      box.querySelector('[data-new-hobby]').onclick = function () {
+        const form = box.querySelector('#rt-new-hobby');
+        form.hidden = !form.hidden;
+        if (!form.hidden) box.querySelector('#rt-hobby-name').focus();
+      };
+      box.querySelector('[data-create-hobby]').onclick = function () {
+        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
+        const name = box.querySelector('#rt-hobby-name').value.trim();
+        if (!name) { PH.ui.toast('Name the hobby.', 'err'); return; }
+        const section = box.querySelector('#rt-hobby-section').value;
+        const record = { id: U.uid('category'), name: name, section: section, color: PH.store.SECTION_HEX[section], createdAt: new Date().toISOString() };
+        PH.state.categories.push(record);
+        hobbyId = record.id;
+        PH.store.commit();
+        paintPicker(el);
+        PH.ui.toast('Hobby created — its habits show here.', 'ok');
+      };
+      box.querySelectorAll('[data-pick-habit]').forEach(function (input) {
+        input.onchange = function () {
+          const habit = inHobby.find(function (h) { return h.name === input.dataset.pickHabit; });
+          if (!habit) return;
+          picked = habit.name;
+          el.querySelector('#rt-name').value = habit.name;
+          el.querySelector('#rt-section').value = habit.section || 'mind';
+          el.querySelector('#rt-category').value = habit.categoryId || '';
+          paintPicker(el);
+        };
+      });
+    }
 
     function submit(el) {
       if (!PH.storage.state().ready) { PH.settings.openSettings(); return false; }

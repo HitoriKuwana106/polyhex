@@ -111,6 +111,12 @@
     const streak = securedToday ? PH.scoring.streakEndingAt(key).count : 0;
     const events = PH.store.remindersOn(key);
     const band = PH.scoring.bandFor(stats.consistency);
+    /* The cache remembers what the last sync saw. The filesystem is asked again
+       when the day opens, so a journal that is on the device is never called
+       missing because of a flag from another session. */
+    const journalState = function (missing) {
+      return '<span style="color:' + (missing ? 'var(--danger)' : 'var(--journal)') + '">' + (missing ? 'Entry kept, file not in this folder' : 'Has journal') + '</span>';
+    };
 
     PH.ui.openModal({
       title: U.fmtDate(key, 'long'),
@@ -118,11 +124,7 @@
       body:
         '<div class="day-modal-grid">' +
           '<div>' +
-            '<div class="kv"><span>Journal</span><b>' + (journal
-              ? (journal.missing
-                ? '<span style="color:var(--danger)">Entry kept, file not on this device</span>'
-                : '<span style="color:var(--journal)">Has journal</span>')
-              : 'None') + '</b></div>' +
+            '<div class="kv"><span>Journal</span><b data-journal-state>' + (journal ? journalState(journal.missing) : 'None') + '</b></div>' +
             '<div class="kv"><span>Streak</span><b style="color:' + (streak ? 'var(--streak)' : 'var(--muted)') + '">' + (streak ? streak + ' days' : 'Not counted') + '</b></div>' +
             '<div class="kv"><span>Total challenge tasks completed</span><b>' + (facts.challengeRunning ? facts.challengeDone + ' / ' + facts.challengeScheduled : 'No total challenge task for today') + '</b></div>' +
             '<div class="kv"><span>Total daily routine completed</span><b>' + (facts.challengeRunning ? '<span class="muted">Current challenge is ongoing</span>' : facts.routineDone + ' / ' + facts.routineScheduled) + '</b></div>' +
@@ -145,7 +147,24 @@
         { label: journal ? 'Open journal' : 'Write journal', kind: 'primary', onClick: function () { openJournal(key); } },
       ],
       onMount: function (el) {
-        const add = el.querySelector('[data-add-event]');
+        if (journal && PH.editor.journalFileFor) {
+          PH.editor.journalFileFor(key).then(function (path) {
+            const known = PH.store.journal(key);
+            if (!known) return;
+            const target = el.querySelector('[data-journal-state]');
+            if (path) {
+              if (known.missing) {
+                PH.store.upsertJournal(key, { title: known.title, moods: known.moods || [], mood: known.mood || '', file: path, missing: false });
+              }
+              if (target) target.innerHTML = journalState(false);
+            } else {
+              if (!known.missing) {
+                PH.store.upsertJournal(key, { title: known.title, moods: known.moods || [], mood: known.mood || '', file: '', missing: true });
+              }
+              if (target) target.innerHTML = journalState(true);
+            }
+          }).catch(function () { /* the cached state stands */ });
+        }
         if (add) add.onclick = guard(function () { PH.ui.closeAllModals(); PH.pages.home.openReminderModal(key); });
         el.querySelectorAll('[data-del-event]').forEach(function (btn) {
           btn.onclick = guard(function () {

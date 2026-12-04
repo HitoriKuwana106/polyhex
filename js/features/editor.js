@@ -427,7 +427,7 @@
       }
     }
     if (!loadedRaw && existing && existing.missing && opts.onMissing !== false) {
-      PH.ui.toast('This entry’s file is not on this device. The title and moods are kept; saving writes a new file.', 'err');
+      PH.ui.toast('This entry’s file is not in the folder this device has open. The title and moods are kept; saving writes a new file.', 'err');
     }
     if (loadedRaw) {
       const parsed = parseFrontMatter(loadedRaw);
@@ -616,28 +616,73 @@
      that arrived from another device — every entry on disk looked deleted. Read
      the folder and fold what is there into the cache. Files are never written
      here: this only learns about entries that already exist. */
+  const JOURNAL_FILE = /^(\d{4}-\d{2}-\d{2})\.(md|markdown)$/i;
+
+  /* Every journal file in the workspace, keyed by its date. One listing instead
+     of one folder read: an entry saved in a folder an older build used, or a
+     file the account layer only remembers the name of, still counts as here. */
+  async function journalFilesOnDisk() {
+    let files = null;
+    try { files = await PH.storage.listFiles(''); } catch (e) { return null; }
+    if (!files) return null;
+    const rank = function (path) {
+      const lower = path.toLowerCase();
+      if (lower.indexOf('journals/') === 0) return 0;
+      if (lower.indexOf('/journals/') !== -1) return 1;
+      return 2;
+    };
+    const map = new Map();
+    files.forEach(function (path) {
+      const match = JOURNAL_FILE.exec(path.split('/').pop());
+      if (!match) return;
+      const known = map.get(match[1]);
+      if (!known || rank(path) < rank(known)) map.set(match[1], path);
+    });
+    return { map: map, files: files.length };
+  }
+
+  /* Where the entry's file is right now: its recorded path, or the same name
+     anywhere in the workspace. Asked before an entry is called missing, so a
+     stale flag never hides a journal that is on the device. */
+  async function journalFileFor(date) {
+    if (!PH.storage || !PH.storage.state().ready) return '';
+    const entry = PH.store.journal(date);
+    const hints = [];
+    if (entry && entry.file) hints.push(entry.file);
+    hints.push('Journals/' + date + '.md');
+    for (const hint of hints) {
+      try { if ((await PH.storage.stat(hint)) === 'file') return hint; } catch (e) { /* keep looking */ }
+    }
+    for (const hint of hints) {
+      let found = '';
+      try { found = await PH.storage.findFile(hint); } catch (e) { found = ''; }
+      if (found) return found;
+    }
+    return '';
+  }
+
   let journalsSyncing = null;
   async function syncJournalsFromDisk() {
     if (journalsSyncing) return journalsSyncing;
     journalsSyncing = (async function () {
       if (!PH.storage || !PH.storage.state().ready) return 0;
-      let entries = [];
-      try { entries = await PH.storage.readDir('Journals'); } catch (e) { return 0; }
-      const onDisk = new Set();
+      const found = await journalFilesOnDisk();
+      /* A listing that failed is not evidence of anything: nothing is marked. */
+      if (!found) return 0;
+      const map = found.map;
       let merged = 0;
-      for (const entry of entries) {
-        if (entry.kind !== 'file' || !/^\d{4}-\d{2}-\d{2}\.md$/i.test(entry.name)) continue;
-        const date = entry.name.replace(/\.md$/i, '');
-        const path = 'Journals/' + entry.name;
+      for (const [date, path] of map) {
         const known = PH.store.journal(date);
+        let title = (known && known.title) || '';
+        let moods = (known && known.moods) || [];
         let raw = '';
-        try { raw = await PH.storage.readFile(path); } catch (e) { continue; }
-        onDisk.add(date);
-        const parsed = parseFrontMatter(raw);
-        const title = parsed.meta.title || (known && known.title) || 'Journal';
-        const moods = (parsed.meta.moods && parsed.meta.moods.length)
-          ? parsed.meta.moods
-          : ((known && known.moods) || []);
+        try { raw = await PH.storage.readFile(path); } catch (e) { raw = ''; }
+        if (raw) {
+          const parsed = parseFrontMatter(raw);
+          if (parsed.meta.title) title = parsed.meta.title;
+          if (parsed.meta.moods && parsed.meta.moods.length) moods = parsed.meta.moods;
+        }
+        title = title || 'Journal';
         const unchanged = known && known.title === title
           && JSON.stringify(known.moods || []) === JSON.stringify(moods)
           && known.file === path && !known.missing;
@@ -648,31 +693,18 @@
         });
         merged += 1;
       }
-      /* An entry whose file is gone from this device is marked, not deleted:
-         the title and moods stay, the calendar stops promising a journal it
-         cannot open, and writing in it saves a fresh file. An entry that merely
-         moved to another folder is pointed back at the file that exists. */
+      /* An entry whose file is nowhere in the workspace is marked, not deleted:
+         the title and moods stay, and writing in it saves a fresh file. A folder
+         that is not open lists nothing at all, and that is not proof of a lost
+         entry, so an empty workspace marks nothing. */
+      if (!found.files) return merged;
       for (const entry of (PH.state.journals || []).slice()) {
-        if (onDisk.has(entry.date)) continue;
-        if (!entry.file || entry.file === 'Journals/' + entry.date + '.md') {
-          let found = '';
-          try { found = await PH.storage.findFile('Journals/' + entry.date + '.md'); } catch (e) { found = ''; }
-          if (found) {
-            PH.store.upsertJournal(entry.date, {
-              title: entry.title, moods: entry.moods || [], mood: entry.mood || '',
-              file: found, missing: false,
-            });
-            merged += 1;
-            continue;
-          }
-        }
-        if (!entry.missing) {
-          PH.store.upsertJournal(entry.date, {
-            title: entry.title, moods: entry.moods || [], mood: entry.mood || '',
-            file: '', missing: true,
-          });
-          merged += 1;
-        }
+        if (map.has(entry.date) || entry.missing) continue;
+        PH.store.upsertJournal(entry.date, {
+          title: entry.title, moods: entry.moods || [], mood: entry.mood || '',
+          file: '', missing: true,
+        });
+        merged += 1;
       }
       return merged;
     })();
@@ -681,7 +713,7 @@
 
   PH.editor = {
     markdownToHtml, htmlToMarkdown, parseFrontMatter, compose, create, toolbarHtml,
-    openJournal, openJournalFor: openJournal, syncJournalsFromDisk,
+    openJournal, openJournalFor: openJournal, syncJournalsFromDisk, journalFileFor,
     composeMarkdown: function (meta, bodyHtml) { return compose(meta || {}, bodyHtml); },
   };
 })();
