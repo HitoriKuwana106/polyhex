@@ -15,6 +15,17 @@
     };
   }
 
+  /* The crop frame has to match the cover the card actually shows. Measuring
+     the card beats guessing: a phone got a square frame for a wide strip. */
+  function coverAspectRatio() {
+    const cover = document.querySelector('.challenge-cover');
+    if (cover) {
+      const box = cover.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) return Math.round((box.width / box.height) * 100) / 100;
+    }
+    return 1.6;
+  }
+
   function imagePositionEditorHtml(key, src) {
     if (!src) return '';
     return '<div class="image-crop-action"><button type="button" class="btn sm outline" data-adjust-image="' + key + '">' + PH.icon('crop', 'ico-sm') + 'Adjust image area</button></div>';
@@ -388,7 +399,7 @@
         (step < 4 ? '<button type="button" class="btn primary" data-wiz-next>Next</button>' : '<button type="button" class="btn primary" data-wiz-start>Start challenge</button>') + '</div>';
       body.innerHTML = html;
 
-      bindImagePositionEditor(body, 'wizard-cover', function () { return PH.media.src(draft.coverId); }, function () { return draft.coverPosition; }, window.innerWidth <= 640 ? 1 : 3.5, function (position) { draft.coverPosition = position; });
+      bindImagePositionEditor(body, 'wizard-cover', function () { return PH.media.src(draft.coverId); }, function () { return draft.coverPosition; }, coverAspectRatio(), function (position) { draft.coverPosition = position; });
       const titleInput = body.querySelector('#wz-title');
       if (titleInput) titleInput.oninput = function () { draft.title = titleInput.value; };
       const descInput = body.querySelector('#wz-desc');
@@ -512,7 +523,7 @@
         customDays.addEventListener('change', recompute);
         const coverInput = el.querySelector('#ch-cover');
         const getCoverSrc = function () { return PH.media.src(el.dataset.coverId || challenge.coverId); };
-        bindImagePositionEditor(el, 'edit-cover', getCoverSrc, function () { return coverPosition; }, window.innerWidth <= 640 ? 1 : 3.5, function (position) { coverPosition = position; });
+        bindImagePositionEditor(el, 'edit-cover', getCoverSrc, function () { return coverPosition; }, coverAspectRatio(), function (position) { coverPosition = position; });
         coverInput.addEventListener('change', async function () {
           const file = coverInput.files[0];
           if (!file) return;
@@ -524,7 +535,7 @@
           drop.appendChild(coverInput);
           coverInput.value = '';
           el.querySelector('#ch-cover-position').innerHTML = imagePositionEditorHtml('edit-cover', media.dataUrl, coverPosition);
-          bindImagePositionEditor(el, 'edit-cover', getCoverSrc, function () { return coverPosition; }, window.innerWidth <= 640 ? 1 : 3.5, function (position) { coverPosition = position; });
+          bindImagePositionEditor(el, 'edit-cover', getCoverSrc, function () { return coverPosition; }, coverAspectRatio(), function (position) { coverPosition = position; });
         });
 
         el.querySelectorAll('input[name="ch-term"]').forEach(function (input) { input.addEventListener('change', function () { refreshLimit(el); }); });
@@ -2034,11 +2045,9 @@
       '<div class="page-head">' +
         '<div class="grow"><h1 class="page-title">Challenges</h1>' +
         '<p class="page-sub">Seven to 120 days of focused work. Track habits, items, skills and goals.</p></div>' +
-        '<div class="head-actions"><button class="btn outline" data-import-challenges>' + PH.icon('upload', 'ico-sm') + 'Import challenges</button></div>' +
       '</div>' +
       '<div id="challenges-section"></div>';
     renderSection(el.querySelector('#challenges-section'));
-    el.querySelectorAll('[data-import-challenges]').forEach(function (btn) { btn.onclick = importChallengesFile; });
   }
 
   PH.pages.challenges = {

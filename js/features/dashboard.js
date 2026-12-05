@@ -57,6 +57,18 @@
   }
 
   /* -------------------------------- the banner ------------------------------ */
+  /* A solid fill is its own backdrop, so the words have to follow it: near-black
+     text on a dark colour left the quote looking like an empty card. */
+  function solidNeedsLightText(hex) {
+    const value = String(hex || '').trim().replace('#', '');
+    const full = value.length === 3 ? value.split('').map(function (c) { return c + c; }).join('') : value;
+    if (!/^[0-9a-f]{6}$/i.test(full)) return true;
+    const lum = 0.2126 * (parseInt(full.slice(0, 2), 16) / 255) +
+      0.7152 * (parseInt(full.slice(2, 4), 16) / 255) +
+      0.0722 * (parseInt(full.slice(4, 6), 16) / 255);
+    return lum < 0.55;
+  }
+
   function heroHtml() {
     const quotes = PH.state.quotes;
     if (!quotes.items.length) {
@@ -78,7 +90,10 @@
     let style = '';
     let backgroundLayer = '';
     let className = 'quote-hero quote-style-' + (quotes.style || 'classic');
-    if (background && background.kind === 'color') style = 'background-color:' + background.value + ';';
+    if (background && background.kind === 'color') {
+      style = 'background-color:' + background.value + ';';
+      className += solidNeedsLightText(background.value) ? ' has-solid on-dark' : ' has-solid on-light';
+    }
     if (background && background.kind === 'image') {
       const crop = normalizeQuoteCrop(background.crop);
       const translateX = (50 - crop.x) * (crop.zoom - 1);

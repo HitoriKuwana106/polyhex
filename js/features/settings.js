@@ -356,48 +356,57 @@
   /* One workspace, two shells. The site installs as a standalone app, and the
      Android build sits next to the site so a phone can move from browser to app
      without hunting for the file. Both read the same export format. */
-  function syncButtonsHtml() {
-    return '<label class="form-label" style="margin-top:16px">Sync with the other device</label>' +
-      '<div class="flex wrap" style="gap:6px">' +
-        '<button class="btn sm outline" data-workspace-export>' + PH.icon('download', 'ico-sm') + 'Export workspace</button>' +
-        '<button class="btn sm outline" data-workspace-import>' + PH.icon('upload', 'ico-sm') + 'Import workspace</button>' +
+  /* Sync reads as a table, the same language as Appearance and Notifications:
+     one row per kind of data, with its two actions on the right. */
+  function syncRowsHtml() {
+    const row = function (key, title, note) {
+      return '<div class="notify-row">' +
+        '<div class="notify-copy"><b>' + title + '</b><span>' + note + '</span></div>' +
+        '<button class="btn sm outline" data-data-export="' + key + '">Export</button>' +
+        '<button class="btn sm outline" data-data-import="' + key + '">Import</button>' +
+      '</div>';
+    };
+    return '<div class="notify-list">' +
+      '<div class="notify-row">' +
+        '<div class="notify-copy"><b>Workspace</b><span>Everything on this device, as one file.</span></div>' +
+        '<button class="btn sm outline" data-workspace-export>Export</button>' +
+        '<button class="btn sm outline" data-workspace-import>Import</button>' +
       '</div>' +
-      '<label class="form-label" style="margin-top:14px">Hobbies &amp; habits</label>' +
-      '<div class="flex wrap" style="gap:6px">' +
-        '<button class="btn sm outline" data-data-export="hobbies">' + PH.icon('download', 'ico-sm') + 'Export hobbies &amp; habits</button>' +
-        '<button class="btn sm outline" data-data-import="hobbies">' + PH.icon('upload', 'ico-sm') + 'Import hobbies &amp; habits</button>' +
-      '</div>' +
-      '<label class="form-label" style="margin-top:14px">Challenges</label>' +
-      '<div class="flex wrap" style="gap:6px">' +
-        '<button class="btn sm outline" data-data-export="challenges">' + PH.icon('download', 'ico-sm') + 'Export challenges</button>' +
-        '<button class="btn sm outline" data-data-import="challenges">' + PH.icon('upload', 'ico-sm') + 'Import challenges</button>' +
-      '</div>' +
-      '<label class="form-label" style="margin-top:14px">Analysis · hobbies, habits and hours</label>' +
-      '<div class="flex wrap" style="gap:6px">' +
-        '<button class="btn sm outline" data-data-export="analysis">' + PH.icon('download', 'ico-sm') + 'Export analysis</button>' +
-        '<button class="btn sm outline" data-data-import="analysis">' + PH.icon('upload', 'ico-sm') + 'Import analysis</button>' +
-      '</div>' +
-      '<p class="hint mt-2">There is no server between the site and the app, so the move is a file you carry across. Export writes one small file (challenges with their hobbies, habits and routines with their goals, or the whole Analysis with its hours and sections). In the app it is saved into your PolyHex folder, so either shell can import it; an import only adds what is missing and never replaces what is already here. Export/Import zip additionally carries notes, journals, images and the Data/ files.</p>';
+      row('hobbies', 'Hobbies &amp; habits', 'The library, without the challenges.') +
+      row('challenges', 'Challenges', 'Challenges with their hobbies and routines.') +
+      row('analysis', 'Analysis', 'Hours and sections.') +
+    '</div>';
+  }
+
+  function syncCardHtml() {
+    return '<div class="notify-card">' +
+      '<div class="notify-head"><div class="notify-copy"><b>Move between devices</b>' +
+        '<span>Export writes one file; import only adds what is missing.</span></div></div>' +
+      syncRowsHtml() +
+    '</div>';
   }
 
   function appSectionHtml() {
     if (PH.native && PH.native.isNative()) {
       return '<section class="drawer-section" id="section-app">' +
         '<h3>PolyHex App</h3>' +
-        '<p class="sub">You are in the Android build.</p>' +
-        '<p class="hint">It keeps the folder you picked on the device and schedules reminders with the system alarm clock, so they still arrive when the app is closed.</p>' +
-        syncButtonsHtml() +
+        '<p class="sub">Android build. Your folder stays on this device and reminders use the system alarm.</p>' +
+        syncCardHtml() +
       '</section>';
     }
     return '<section class="drawer-section" id="section-app">' +
       '<h3>PolyHex App</h3>' +
-      '<p class="sub">Install this site as an app, or move to the Android build.</p>' +
-      '<div class="flex wrap" style="gap:6px">' +
-        '<button class="btn sm primary" data-install-app>' + PH.icon('download', 'ico-sm') + 'Install PolyHex</button>' +
-        '<a class="btn sm outline" href="downloads/polyhex-debug.apk" download>Android APK</a>' +
+      '<p class="sub">Install the site, or carry the same workspace to the Android build.</p>' +
+      '<div class="notify-card">' +
+        '<div class="notify-head"><div class="notify-copy"><b>This device</b>' +
+          '<span id="install-hint">Installed, PolyHex opens full screen from the home screen.</span></div>' +
+          '<button class="btn sm primary" data-install-app>' + PH.icon('download', 'ico-sm') + 'Install</button></div>' +
+        '<div class="notify-list"><div class="notify-row">' +
+          '<div class="notify-copy"><b>Android build</b><span>The same workspace, as an app.</span></div>' +
+          '<a class="btn sm outline" href="downloads/polyhex-debug.apk" download>Download APK</a>' +
+        '</div></div>' +
       '</div>' +
-      '<p class="hint mt-2" id="install-hint">Installed, PolyHex opens full screen and can be opened from the home screen.</p>' +
-      syncButtonsHtml() +
+      syncCardHtml() +
     '</section>';
   }
 
@@ -1135,9 +1144,9 @@
         customizeHtml() +
         appearanceHtml() +
         pushSectionHtml() +
-        appSectionHtml() +
         permissionsSectionHtml() +
         widgetsSectionHtml() +
+        appSectionHtml() +
         '<section class="drawer-section" id="section-storage">' +
           '<h3>Storage Configuration</h3>' +
           '<p class="sub">One root folder. The app makes the subfolders.</p>' +

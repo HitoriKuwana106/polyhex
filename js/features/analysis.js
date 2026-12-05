@@ -837,8 +837,6 @@
     const headHtml = '<div class="analysis-head">' +
       '<h1>Analysis <span>' + sectionLabel(section) + '</span></h1>' +
       '<div class="head-actions">' +
-        '<button class="btn outline" data-analysis-export>' + PH.icon('download', 'ico-sm') + 'Export analysis</button>' +
-        '<button class="btn outline" data-analysis-import>' + PH.icon('upload', 'ico-sm') + 'Import analysis</button>' +
         (!is3d ? '<button class="btn outline" data-enter-3d>' + PH.icon('hex', 'ico-sm') + 'Enter 3D</button>' : '') +
       '</div>' +
     '</div>' +

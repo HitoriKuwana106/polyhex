@@ -19,6 +19,17 @@
 .quote-hero.has-bg .quote-byline, .quote-hero.quote-style-image .quote-byline { color: rgba(247, 244, 255, .78); }
 .quote-hero.has-bg .quote-byline::before, .quote-hero.quote-style-image .quote-byline::before { background: rgba(247, 244, 255, .4); }
 .quote-hero.has-bg .quote-body blockquote em, .quote-hero.quote-style-image .quote-body blockquote em { color: color-mix(in srgb, var(--accent) 62%, #fff); }
+/* A solid-colour banner has no photo and no fade, so the words follow the fill
+   instead of the page theme: light words on a dark colour, dark words on a pale
+   one. Without this the quote vanished into its own background. */
+.quote-hero.has-solid.on-dark .quote-body blockquote { color: #f7f4ff; }
+.quote-hero.has-solid.on-dark .quote-byline { color: rgba(247, 244, 255, .78); }
+.quote-hero.has-solid.on-dark .quote-byline::before { background: rgba(247, 244, 255, .4); }
+.quote-hero.has-solid.on-dark .quote-body blockquote em { color: color-mix(in srgb, var(--accent) 62%, #fff); }
+.quote-hero.has-solid.on-light .quote-body blockquote { color: #16131f; }
+.quote-hero.has-solid.on-light .quote-byline { color: rgba(22, 19, 31, .66); }
+.quote-hero.has-solid.on-light .quote-byline::before { background: rgba(22, 19, 31, .35); }
+.quote-hero.has-solid.on-light .quote-body blockquote em { color: color-mix(in srgb, var(--accent) 78%, #16131f); }
 .quote-background-image { position: absolute; inset: 0; z-index: 0; background-size: cover; background-repeat: no-repeat; transform-origin: center; pointer-events: none; }
 .quote-figure { position: relative; z-index: 2; display: grid; place-items: center; padding: 18px; min-height: 196px; }
 .quote-hex {
