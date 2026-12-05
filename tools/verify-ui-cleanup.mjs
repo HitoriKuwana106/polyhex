@@ -2,17 +2,21 @@
 // Import/Export buttons are gone from Analysis and Challenges, the crop frame
 // matches the challenge card, and a solid-colour quote banner stays readable.
 //   node tools/verify-ui-cleanup.mjs
+//   BASE=https://polyhex.vercel.app node tools/verify-ui-cleanup.mjs
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
+// BASE=https://… checks an already-deployed copy instead of spawning the local server.
 const port = 4383 + Math.floor(Math.random() * 200);
-const server = spawn(process.execPath, ['tools/serve.mjs', String(port)], { stdio: 'ignore' });
-const base = `http://127.0.0.1:${port}`;
-for (let i = 0; i < 100; i++) {
-  await new Promise((r) => setTimeout(r, 100));
-  try { const res = await fetch(base + '/'); if (res.ok) break; } catch (e) { /* not up yet */ }
+const server = process.env.BASE ? null : spawn(process.execPath, ['tools/serve.mjs', String(port)], { stdio: 'ignore' });
+const base = process.env.BASE || `http://127.0.0.1:${port}`;
+if (!process.env.BASE) {
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try { const res = await fetch(base + '/'); if (res.ok) break; } catch (e) { /* not up yet */ }
+  }
 }
 const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
 const shots = path.join(os.tmpdir(), 'polyhex-shots');
@@ -169,5 +173,5 @@ try {
   report('FAILED', String((error && error.message) || error));
 } finally {
   await browser.close();
-  server.kill();
+  if (server) server.kill();
 }
