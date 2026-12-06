@@ -180,7 +180,7 @@
     const consistencyCard = card(routine ? 'Total routine consistency' : 'Total challenge consistency', 'analysis',
       empty ? roundEmpty :
         '<div class="summary-ring">' +
-          PH.charts.ring({ value: summary.totalConsistency, size: 128, thickness: 11, color: 'var(--accent)', caption: summary.band.name, label: routine ? 'Total routine consistency' : 'Total challenge consistency' }) +
+          PH.charts.ring({ value: summary.totalConsistency, size: 128, thickness: 11, color: 'var(--accent)', caption: 'average', label: routine ? 'Total routine consistency' : 'Total challenge consistency' }) +
           '<div class="summary-ring-side">' +
             '<strong>' + esc(summary.band.name) + '</strong>' +
             '<span class="tiny muted">' + pct(summary.totalConsistency) + '% average' + (routine ? ' for ' + esc(summary.period.label) : ' across ' + summary.dayCount + (summary.dayCount === 1 ? ' day' : ' days')) + '</span>' +
