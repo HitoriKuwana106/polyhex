@@ -1563,3 +1563,5 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .quote-page.is-current .quote-body blockquote,
   .quote-page.is-current .quote-byline { animation: none; }
 }
+/* A long author name wraps under the quote instead of being clipped. */
+.quote-page .quote-byline { flex-wrap: wrap; overflow-wrap: anywhere; }
