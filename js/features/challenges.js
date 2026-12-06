@@ -925,6 +925,7 @@
           : '<p class="tiny muted">No routine for today. Add one below, or a challenge to take over.</p>') +
         '<div class="routine-foot">' +
           '<button type="button" class="btn sm outline" data-add-routine>' + PH.icon('plus', 'ico-sm') + 'Add routine</button>' +
+          '<button class="btn outline" data-show-analysis>Show analysis</button>' +
           (all.length > routines.length
             ? '<span class="tiny muted">' + all.length + ' routine' + (all.length === 1 ? '' : 's') + ' in total, on other days</span>'
             : '') +
@@ -1039,7 +1040,6 @@
           '<div class="banner-actions">' +
             '<button class="btn primary" data-start-challenge>Start a Challenge</button>' +
             '<button class="btn outline" data-add-routine>Add a daily routine</button>' +
-            '<button class="btn outline" data-show-analysis>Show analysis</button>' +
           '</div>' +
         '</div>' +
       '</div>' +

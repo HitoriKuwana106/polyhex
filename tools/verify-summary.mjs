@@ -242,10 +242,12 @@ try {
     await new Promise((r) => setTimeout(r, 600));
   });
   const analysisButton = await page.evaluate(() => {
-    const buttons = Array.from(document.querySelectorAll('.banner-actions .btn')).map((b) => b.innerText.trim());
-    return { buttons, show: !!document.querySelector('[data-show-analysis]') };
+    const foot = document.querySelector('.routine-foot');
+    const buttons = Array.from((foot || document).querySelectorAll('.btn')).map((b) => b.innerText.trim());
+    const banner = Array.from(document.querySelectorAll('.banner-actions .btn')).map((b) => b.innerText.trim());
+    return { buttons, banner, show: !!(foot && foot.querySelector('[data-show-analysis]')) };
   });
-  check('Show analysis sits beside Add a daily routine', analysisButton.show && analysisButton.buttons.indexOf('Show analysis') !== -1, analysisButton);
+  check('Show analysis sits beside Add routine', analysisButton.show && analysisButton.buttons.indexOf('Show analysis') !== -1 && analysisButton.banner.indexOf('Show analysis') === -1, analysisButton);
   await page.evaluate(() => { document.querySelector('[data-show-analysis]').click(); });
   await page.waitForSelector('#routine-analysis .summary-card', { timeout: 15000 });
   const routine = await page.evaluate(() => {
