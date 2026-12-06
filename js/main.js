@@ -5,6 +5,10 @@
   const U = PH.util;
 
   let currentRoute = { name: 'home', id: null, anchor: null };
+  /* Every full route render bumps this. A page that finishes slow async work
+     (Poly Notes reads the vault) compares its token and never paints over the
+     route the user has already moved to. */
+  let routeEpoch = 0;
   let lastInteraction = Date.now();
   let activityTimer = null;
   let clockTimer = null;
@@ -422,6 +426,8 @@
 
   function renderRoute() {
     if (!PH.state.profile) return;
+    routeEpoch += 1;
+    PH.routeEpoch = routeEpoch;
     if (!document.getElementById('app').hidden) {
       const next = parseHash();
       if (next.name !== currentRoute.name) teardownRoute(currentRoute.name);

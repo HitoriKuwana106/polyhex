@@ -195,6 +195,7 @@
         skills: challenge.skills,
         progress: challenge.progress,
         days: challenge.days,
+        historySnapshot: challenge.historySnapshot || null,
         archivedAt: new Date().toISOString(),
       };
       await PH.storage.writeFile(folder + '/challenge.json', JSON.stringify(payload, null, 2));
@@ -221,6 +222,9 @@
     challenge.status = status;
     challenge.endedAt = new Date().toISOString();
     challenge.reason = reason || '';
+    /* Freeze the names, sections and hours the challenge was scored with, so
+       a later rename or delete cannot rewrite its summary. */
+    if (PH.summary && !challenge.historySnapshot) challenge.historySnapshot = PH.summary.buildSnapshot(challenge);
     PH.scoring.cacheDay(U.todayKey());
     PH.store.commit();
     archive(challenge);
@@ -1035,6 +1039,7 @@
           '<div class="banner-actions">' +
             '<button class="btn primary" data-start-challenge>Start a Challenge</button>' +
             '<button class="btn outline" data-add-routine>Add a daily routine</button>' +
+            '<button class="btn outline" data-show-analysis>Show analysis</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -1049,6 +1054,9 @@
     PH.hydrateIcons(el);
     el.querySelectorAll('[data-start-challenge]').forEach(function (btn) { btn.onclick = guard(function () { openEditor(null); }); });
     el.querySelectorAll('[data-add-routine]').forEach(function (btn) { btn.onclick = guard(function () { openRoutineModal(null); }); });
+    el.querySelectorAll('[data-show-analysis]').forEach(function (btn) {
+      btn.onclick = guard(function () { PH.pages.summary.openRoutineAnalysis(); });
+    });
     el.querySelectorAll('[data-edit-challenge]').forEach(function (btn) {
       btn.onclick = guard(function () { openEditor(PH.store.challengeById(btn.dataset.editChallenge)); });
     });
@@ -1116,6 +1124,26 @@
     '</section>';
   }
 
+  function weekOptionsHtml(challenge, selectedWeek) {
+    return Array.from({ length: challenge.weeks }, function (_, i) { return i + 1; }).map(function (w) {
+      const dates = weekDates(challenge, w);
+      const range = U.fmtDate(dates[0], 'month-day') + ' – ' + U.fmtDate(dates[dates.length - 1], 'month-day');
+      return '<option value="' + w + '"' + (w === selectedWeek ? ' selected' : '') + '>Week ' + w + ' · ' + range + (dates.length < 7 ? ' · ' + dates.length + ' days' : '') + '</option>';
+    }).join('');
+  }
+
+  /* History is read-only, but every week it recorded must still be readable:
+     the same picker the live challenge has, without the tick controls. */
+  function historyWeekCard(challenge, weekNo) {
+    return '<section class="card controls-card">' +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('calendar') + '</span><span class="card-title">Week</span>' +
+        '<div class="card-actions"><span class="tiny muted">' + challenge.weeks + ' tracked</span></div></div>' +
+      '<div class="select-wrap"><select class="select" data-week-select aria-label="Week">' +
+        weekOptionsHtml(challenge, weekNo) +
+      '</select></div>' +
+    '</section>';
+  }
+
   function controlsCard(challenge, readOnly, selectedWeek) {
     if (readOnly) return '';
     const today = U.todayKey();
@@ -1127,11 +1155,7 @@
       '</div>' +
       '<div class="flex-between"><span class="tiny muted">' + (dayState === 'exempted' ? 'Clicks excuse today’s items, ' : 'Clicks tick items done, ') + U.fmtDate(today, 'month-day') + '</span></div>' +
       '<div class="select-wrap"><select class="select" data-week-select aria-label="Week">' +
-        Array.from({ length: challenge.weeks }, function (_, i) { return i + 1; }).map(function (w) {
-          const dates = weekDates(challenge, w);
-          const range = U.fmtDate(dates[0], 'month-day') + ' – ' + U.fmtDate(dates[dates.length - 1], 'month-day');
-          return '<option value="' + w + '"' + (w === selectedWeek ? ' selected' : '') + '>Week ' + w + ' · ' + range + (dates.length < 7 ? ' · ' + dates.length + ' days' : '') + '</option>';
-        }).join('') +
+        weekOptionsHtml(challenge, selectedWeek) +
       '</select></div>' +
       '<div class="row">' +
         '<button class="btn danger sm" data-end-challenge="failed">Challenge failed</button>' +
@@ -1632,10 +1656,13 @@
       '</div>' +
       '<div class="challenge-lower">' +
         '<div style="display:grid;gap:12px">' +
-          (readOnly ? notesFor(challenge) : controlsCard(challenge, readOnly, weekNo) + notesFor(challenge)) +
+          (readOnly ? historyWeekCard(challenge, weekNo) + notesFor(challenge) : controlsCard(challenge, readOnly, weekNo) + notesFor(challenge)) +
         '</div>' +
         '<div style="display:grid;gap:12px">' + chartCard(challenge, weekNo, readOnly) + tracker + '</div>' +
-      '</div>';
+      '</div>' +
+      /* The summary belongs to a finished challenge only: it never appears on
+         the Challenges page or on a running challenge. */
+      (readOnly && PH.pages.summary ? PH.pages.summary.challengeHtml(challenge) : '');
 
     PH.hydrateIcons(el);
     el.querySelector('[data-go-back]').onclick = function () { PH.go(opts.history ? 'history' : 'challenges'); };
@@ -1654,6 +1681,7 @@
       });
       const weekSelect = el.querySelector('[data-week-select]');
       if (weekSelect) weekSelect.onchange = function () { challenge.viewWeek = Number(weekSelect.value); renderPage(el, id, opts); };
+      if (PH.pages.summary) PH.pages.summary.bindChallenge(el);
       return;
     }
 

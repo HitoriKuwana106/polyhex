@@ -2867,6 +2867,10 @@
 
   /* --------------------------------- render -------------------------------- */
   async function render(el) {
+    /* Reading the vault can wait on disk. If the user has already tapped away
+       from Poly Notes, this run must not paint notes into another tab. */
+    const epoch = PH.routeEpoch || 0;
+    const stale = function () { return epoch !== (PH.routeEpoch || 0); };
     if (!PH.storage.state().ready) {
       el.innerHTML = '<div class="notes-shell" style="grid-template-columns:1fr">' +
         '<div class="notes-main"><div class="notes-canvas"><div class="empty" style="height:100%;place-content:center">' +
@@ -2892,12 +2896,14 @@
       PH.hydrateIcons(el);
     }
     await ensureSpacesLayout();
+    if (stale()) return;
     if (!moduleState.recovered) {
       moduleState.recovered = true;
       try { await recoverVaultEntries(); } catch (e) { console.error('Poly Notes: recovery failed', e); }
       for (const space of spacesList()) {
         try { await dropDuplicateFolders(space); } catch (e) { /* a copy simply stays */ }
       }
+      if (stale()) return;
     }
     el.innerHTML = '<div id="notes-page">' + shellHtml() + '</div>';    PH.hydrateIcons(el);
     bindShell(el);
@@ -2908,8 +2914,10 @@
       const tree = document.getElementById('notes-tree');
       if (tree) tree.innerHTML = '<div class="empty" style="padding:20px 8px"><span class="small">Reading the vault…</span></div>';
       await loadTree();
+      if (stale()) return;
       renderExplorer();
     }
+    if (stale()) return;
 
     if (moduleState.error) {
       const canvas = document.getElementById('notes-canvas');

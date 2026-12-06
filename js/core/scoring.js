@@ -493,8 +493,13 @@
     return { score: elapsed ? Math.round(sum / elapsed) : 0, elapsed: elapsed, total: 12 };
   }
 
+  /* A decimal score between two bands (75.5) used to match nothing and fall
+     through to “Bad”. The band is the highest one whose floor the score reached. */
   function bandFor(score) {
-    return BANDS.find(function (b) { return score >= b.min && score <= b.max; }) || BANDS[0];
+    const value = Number.isFinite(Number(score)) ? Math.max(0, Math.min(100, Number(score))) : 0;
+    let found = BANDS[0];
+    BANDS.forEach(function (band) { if (value >= band.min) found = band; });
+    return found;
   }
 
   function bandColor(score) {

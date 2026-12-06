@@ -1413,3 +1413,98 @@ input[type="date"], input[type="time"], input[type="datetime-local"], input[type
   .notes-toolbar { order: 3; }
   .notes-vault { padding: 7px 10px; }
 }
+
+/* ======================= Challenge Summary / routine analysis ======================= */
+.summary-section { margin-top: 26px; }
+.summary-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.summary-head h2 { font: 400 clamp(22px, 2.4vw, 28px)/1.1 var(--font-display); }
+.summary-head p { margin-left: auto; }
+.summary-group + .summary-group { margin-top: 20px; }
+.summary-group > .eyebrow { display: block; margin-bottom: 9px; }
+.summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.summary-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; animation: summary-in .38s ease both; }
+.summary-body { display: grid; gap: 12px; min-width: 0; }
+.summary-insight { font: 400 12px/1.45 var(--font-display); color: var(--muted); margin-top: auto; padding-top: 2px; }
+.summary-help {
+  width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line);
+  color: var(--muted-2); font: 600 10px var(--font-mono); display: grid; place-items: center;
+  min-width: 20px; min-height: 20px;
+}
+.summary-help:hover { color: var(--accent); border-color: var(--accent); }
+.summary-empty { font-size: 11.5px; color: var(--muted); padding: 10px 0; line-height: 1.5; }
+.summary-ring { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.summary-ring-side { display: grid; gap: 4px; min-width: 0; }
+.summary-ring-side strong { font: 400 18px var(--font-display); }
+.summary-stat { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.summary-big { font: 400 clamp(26px, 4vw, 34px)/1 var(--font-display); }
+.summary-muted { color: var(--muted-2); }
+.summary-stat span { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.summary-radar { display: grid; gap: 10px; }
+.summary-radar .chart { max-height: 210px; }
+.summary-rank-list { display: grid; gap: 1px; }
+.summary-rank { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 11.5px; min-width: 0; }
+.summary-rank:last-child { border-bottom: 0; }
+.summary-rank .sr-num { font: 400 9px var(--font-mono); color: var(--muted-2); width: 14px; flex: none; }
+.summary-rank .sr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+.summary-rank .sr-value { font: 400 10px var(--font-mono); color: var(--muted-2); flex: none; }
+.summary-bars { display: grid; gap: 10px; }
+.summary-bar-head { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; margin-bottom: 5px; }
+.summary-bar-head .sr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+.summary-bar-value { font: 400 10px var(--font-mono); color: var(--muted-2); flex: none; }
+.summary-track { display: block; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.summary-track i { display: block; height: 100%; border-radius: 3px; }
+.summary-pie { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.summary-pie .ring-wrap { flex: none; }
+.summary-pie-side { flex: 1; min-width: 130px; }
+.summary-legend { display: grid; gap: 5px; }
+.summary-leg { display: flex; align-items: center; gap: 7px; font-size: 11px; min-width: 0; }
+.summary-leg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+.summary-leg-value { font: 400 10px var(--font-mono); color: var(--muted-2); flex: none; }
+.summary-balance-label { font: 400 13px var(--font-display); color: var(--accent); margin-top: 8px; }
+.summary-week-strip { display: flex; align-items: flex-end; gap: 6px; height: 62px; padding-top: 6px; }
+.summary-week-bar { flex: 1; display: grid; justify-items: center; gap: 4px; min-width: 0; }
+.summary-week-bar i { display: block; width: 100%; max-width: 20px; border-radius: 3px 3px 0 0; background: var(--line); }
+.summary-week-bar.is-best i { background: var(--accent); }
+.summary-week-bar.is-worst i { background: var(--danger); opacity: .8; }
+.summary-week-bar span { font: 400 8.5px var(--font-mono); color: var(--muted-2); }
+.summary-day-strip { display: flex; gap: 3px; flex-wrap: wrap; }
+.summary-day {
+  width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line);
+  background: var(--line); padding: 0; flex: none;
+}
+.summary-day.band-low { background: color-mix(in srgb, var(--danger) 45%, transparent); }
+.summary-day.band-fair { background: color-mix(in srgb, var(--warning) 55%, transparent); }
+.summary-day.band-good { background: color-mix(in srgb, var(--info) 60%, transparent); }
+.summary-day.band-excellent { background: color-mix(in srgb, var(--success) 60%, transparent); }
+.summary-day.is-perfect { background: var(--accent); border-color: var(--accent); }
+.summary-day.is-active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.summary-day-readout { margin-top: 4px; }
+.routine-analysis { display: grid; gap: 16px; }
+.summary-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.summary-seg { flex-wrap: wrap; }
+.summary-nav { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.summary-period { font: 400 13px var(--font-display); min-width: 8ch; text-align: center; }
+.summary-date { width: auto; padding: 7px 9px; }
+.summary-filter { display: flex; align-items: center; gap: 10px; }
+.summary-filter label { font: 500 9px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted-2); }
+.summary-filter .select-wrap { flex: 1; min-width: 0; }
+.summary-period-line { margin-top: -6px; }
+@media (max-width: 1100px) {
+  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .summary-grid { grid-template-columns: minmax(0, 1fr); }
+  .summary-head p { margin-left: 0; }
+  .summary-radar .chart,
+  .summary-pie { width: 100%; }
+  .summary-nav { margin-left: 0; width: 100%; justify-content: space-between; }
+  .summary-day { width: 18px; height: 18px; }
+  .summary-help { width: 24px; height: 24px; min-width: 24px; min-height: 24px; }
+}
+@keyframes summary-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .summary-card { animation: none; }
+}

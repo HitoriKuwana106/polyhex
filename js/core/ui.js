@@ -25,7 +25,11 @@
   function escHandler(e) {
     if (e.key !== 'Escape') return;
     if (popoverEl) { closePopover(); return; }
-    if (stack.length) requestClose(stack[stack.length - 1]);
+    /* A persistent dialog (the routine analysis) closes only through its own
+       close button, never from the keyboard. */
+    if (stack.length && !(stack[stack.length - 1].opts && stack[stack.length - 1].opts.persistent)) {
+      requestClose(stack[stack.length - 1]);
+    }
   }
   document.addEventListener('keydown', escHandler);
 
