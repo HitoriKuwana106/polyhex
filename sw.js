@@ -1,6 +1,6 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v20';
+const VERSION = 'polyhex-v21';
 /* Absolute URLs so Android can fetch the artwork even when the app was closed
    when the notification fired. A relative path resolves against the worker, but
    the icon loader is not the worker and a miss falls back to the blue bell. */
@@ -23,12 +23,15 @@ const CORE = [
   './js/core/state.js',
   './js/core/data.js',
   './js/core/scoring.js',
+  './js/core/summary.js',
   './js/core/ui.js',
   './js/core/charts.js',
   './js/features/editor.js',
+  './js/features/quote-rotate.js',
   './js/features/dashboard.js',
   './js/features/challenges.js',
   './js/features/history.js',
+  './js/features/summary.js',
   './js/features/calendar.js',
   './js/features/notes.js',
   './js/features/hologram.js',

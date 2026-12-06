@@ -135,20 +135,23 @@ try {
       await new Promise((r) => setTimeout(r, 900));
       const hero = document.querySelector('#quote-hero');
       if (!hero) return { error: 'no hero' };
-      const block = hero.querySelector('blockquote');
-      const byline = hero.querySelector('.quote-byline');
+      /* Each page now carries its own background, so measure the page that is
+         on screen rather than the fixed card frame. */
+      const page = hero.querySelector('.quote-page.is-current') || hero.querySelector('.quote-page') || hero;
+      const block = page.querySelector('blockquote');
+      const byline = page.querySelector('.quote-byline');
       const rgb = (value) => (value.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number);
       const lum = (c) => {
         const chan = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); });
         return 0.2126 * chan[0] + 0.7152 * chan[1] + 0.0722 * chan[2];
       };
-      const back = rgb(getComputedStyle(hero).backgroundColor);
+      const back = rgb(getComputedStyle(page).backgroundColor);
       const fore = rgb(getComputedStyle(block).color);
       const l1 = lum(back), l2 = lum(fore);
       const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
       return {
-        classes: hero.className,
-        bg: getComputedStyle(hero).backgroundColor,
+        classes: page.className,
+        bg: getComputedStyle(page).backgroundColor,
         text: getComputedStyle(block).color,
         byline: getComputedStyle(byline).color,
         contrast: +contrast.toFixed(2),

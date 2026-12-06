@@ -422,6 +422,8 @@
 
   function teardownRoute(name) {
     if (name === 'analysis' && PH.pages.analysis) PH.pages.analysis.teardown();
+    /* One timer only: the quote card stops everything when Home unmounts. */
+    if (name === 'home' && PH.quoteRotate) PH.quoteRotate.destroy();
   }
 
   function renderRoute() {

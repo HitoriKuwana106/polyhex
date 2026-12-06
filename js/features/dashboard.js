@@ -78,20 +78,50 @@
         '<button class="btn primary sm mt-3" id="quote-empty-add">' + PH.icon('plus') + 'Add quotes</button></div>' +
         '<div class="quote-empty-hint"></div></section>';
     }
-    const index = U.clamp(PH.state.quoteIndex || 0, 0, quotes.items.length - 1);
-    const item = quotes.items[index];
-    /* Every quote can carry its own image and background. The banner-level pair
-       stays as the fallback for quotes that never set one. */
+    const items = quotes.items;
+    const total = items.length;
+    const timings = Object.assign({ interval: 5000, slide: 600 }, (window.PH_CONFIG && window.PH_CONFIG.quote) || {});
+    const page = function (item, at, clone) { return quotePageHtml(item, at, total, quotes, clone); };
+    /* A clone of the last page sits before the first and a clone of the first
+       after the last, so a wrap keeps sliding forward instead of rewinding. */
+    const looping = total > 1;
+    const chrome = looping
+      ? '<div class="quote-nav">' +
+          '<div class="quote-dots" role="tablist" aria-label="Quote pages">' + PH.quoteRotate.dotsHtml(total, 0) + '</div>' +
+          '<div class="quote-arrows">' +
+            '<button type="button" data-quote-move="-1" aria-label="Previous quote">' + PH.icon('chevron-left', 'ico-sm') + '</button>' +
+            '<button type="button" data-quote-move="1" aria-label="Next quote">' + PH.icon('chevron-right', 'ico-sm') + '</button>' +
+            '<button type="button" data-quote-pause aria-label="Pause quote rotation">' + PH.icon('pause', 'ico-sm') + '</button>' +
+          '</div>' +
+        '</div>'
+      : '';
+    return '<section class="quote-hero quote-style-' + (quotes.style || 'classic') + '" id="quote-hero" role="region"' +
+        ' aria-roledescription="carousel" aria-label="Quotes and characters" aria-live="off" tabindex="0"' +
+        ' data-count="' + total + '" style="--quote-interval:' + timings.interval + 'ms;--quote-slide:' + timings.slide + 'ms">' +
+      '<div class="quote-viewport"><div class="quote-track">' +
+        (looping ? page(items[total - 1], total - 1, true) : '') +
+        items.map(function (item, i) { return page(item, i, false); }).join('') +
+        (looping ? page(items[0], 0, true) : '') +
+      '</div></div>' +
+      '<button class="quote-edit" id="quote-edit" aria-label="Edit quotes and character">' + PH.icon('pencil') + '</button>' +
+      chrome +
+    '</section>';
+  }
+
+  /* Every quote can carry its own image and background. The banner-level pair
+     stays as the fallback for quotes that never set one. */
+  function quotePageHtml(item, index, total, quotes, clone) {
     const portraitId = item.imageId || quotes.imageId;
     const image = PH.media.src(portraitId);
     const portraitCrop = normalizeQuoteCrop(item.imageCrop || quotes.imageCrop, quotes.imagePosition);
     const background = (item.background && item.background.kind) ? item.background : quotes.background;
     const character = item.character || quotes.character || '';
+    const initials = U.escapeHTML(U.initials(character || 'PolyHex'));
     let style = '';
     let backgroundLayer = '';
-    let className = 'quote-hero quote-style-' + (quotes.style || 'classic');
+    let className = 'quote-page quote-style-' + (quotes.style || 'classic');
     if (background && background.kind === 'color') {
-      style = 'background-color:' + background.value + ';';
+      style = ' style="background-color:' + background.value + '"';
       className += solidNeedsLightText(background.value) ? ' has-solid on-dark' : ' has-solid on-light';
     }
     if (background && background.kind === 'image') {
@@ -101,30 +131,27 @@
       backgroundLayer = '<div class="quote-background-image" style="background-image:url(&quot;' + PH.media.src(background.value) + '&quot;);background-position:' + crop.x + '% ' + crop.y + '%;transform:translate(' + translateX + '%,' + translateY + '%) scale(' + crop.zoom + ')"></div>';
       className += ' has-bg';
     }
-    return '<section class="' + className + '" style="' + style + '" id="quote-hero" tabindex="0" aria-label="Quote banner">' +
+    /* Long quotes step down a size instead of being cut off. */
+    const length = String(item.text || '').length;
+    if (length > 200) className += ' q-longer';
+    else if (length > 120) className += ' q-long';
+    return '<div class="' + className + '" data-page="' + index + '"' +
+        (clone
+          ? ' data-clone="1" aria-hidden="true" inert'
+          : ' role="group" aria-roledescription="slide" aria-label="' + (index + 1) + ' of ' + total + '"') +
+        style + '>' +
       backgroundLayer +
       '<div class="quote-figure">' +
         '<div class="quote-hex-frame"><div class="quote-hex">' +
-          (image ? '<img src="' + image + '" alt="' + U.escapeHTML(character || 'Character') + '" style="' + quoteCropStyle(portraitCrop) + '">' : '<span class="initials">' + U.escapeHTML(U.initials(character || 'PolyHex')) + '</span>') +
+          '<span class="initials" aria-hidden="true">' + initials + '</span>' +
+          (image ? '<img src="' + image + '" alt="' + U.escapeHTML(character || 'Character') + '" draggable="false" style="' + quoteCropStyle(portraitCrop) + '">' : '') +
         '</div></div>' +
       '</div>' +
       '<div class="quote-body">' +
         '<blockquote>' + quoteText(item.text, item.emphasis) + '</blockquote>' +
         '<div class="quote-byline">' + U.escapeHTML(item.author || 'Unknown') + '</div>' +
       '</div>' +
-      '<button class="quote-edit" id="quote-edit" aria-label="Edit quotes and character">' + PH.icon('pencil') + '</button>' +
-      '<div class="quote-nav">' +
-        '<div class="quote-dots" role="tablist" aria-label="Quotes">' +
-          quotes.items.map(function (q, i) {
-            return '<button role="tab" aria-selected="' + (i === index) + '" aria-label="Quote ' + (i + 1) + '" class="' + (i === index ? 'on' : '') + '" data-quote-dot="' + i + '"></button>';
-          }).join('') +
-        '</div>' +
-        '<div class="quote-arrows">' +
-          '<button data-quote-move="-1" aria-label="Previous quote">' + PH.icon('chevron-left', 'ico-sm') + '</button>' +
-          '<button data-quote-move="1" aria-label="Next quote">' + PH.icon('chevron-right', 'ico-sm') + '</button>' +
-        '</div>' +
-      '</div>' +
-    '</section>';
+    '</div>';
   }
 
   function openQuoteEditor() {
@@ -847,43 +874,10 @@
 
     PH.hydrateIcons(el);
 
-    /* quote banner */
-    el.querySelectorAll('[data-quote-dot]').forEach(function (dot) {
-      dot.onclick = function () { PH.state.quoteIndex = Number(dot.dataset.quoteDot); PH.store.commit(); render(el); };
-    });
-    el.querySelectorAll('[data-quote-move]').forEach(function (btn) {
-      btn.onclick = function () {
-        const count = PH.state.quotes.items.length;
-        if (!count) return;
-        PH.state.quoteIndex = (PH.state.quoteIndex + Number(btn.dataset.quoteMove) + count) % count;
-        PH.store.commit();
-        render(el);
-      };
-    });
-    const quoteHero = el.querySelector('#quote-hero');
-    if (quoteHero) {
-      quoteHero.addEventListener('keydown', function (event) {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        const count = PH.state.quotes.items.length;
-        if (!count) return;
-        event.preventDefault();
-        PH.state.quoteIndex = (PH.state.quoteIndex + (event.key === 'ArrowRight' ? 1 : -1) + count) % count;
-        PH.store.commit();
-        render(el);
-      });
-      let startX = null;
-      quoteHero.addEventListener('touchstart', function (e) { startX = e.touches[0].clientX; }, { passive: true });
-      quoteHero.addEventListener('touchend', function (e) {
-        if (startX == null) return;
-        const dx = e.changedTouches[0].clientX - startX;
-        if (Math.abs(dx) < 45) return;
-        const count = PH.state.quotes.items.length;
-        if (!count) return;
-        PH.state.quoteIndex = (PH.state.quoteIndex + (dx < 0 ? 1 : -1) + count) % count;
-        PH.store.commit();
-        render(el);
-      }, { passive: true });
-    }
+    /* quote banner: the card renders every page and rotates itself, so a page
+       change never rebuilds the Dashboard (the current page is not persisted). */
+    PH.state.quoteIndex = 0;
+    PH.quoteRotate.mount(el);
     const editQuote = el.querySelector('#quote-edit');
     if (editQuote) editQuote.onclick = guard(openQuoteEditor);
     const emptyAdd = el.querySelector('#quote-empty-add');
