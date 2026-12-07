@@ -49,7 +49,7 @@
       "ok": true
     },
     {
-      "name": "routine row labelled",
+      "name": "routine row shows its hours",
       "actual": true,
       "wanted": true,
       "ok": true

@@ -579,7 +579,43 @@
         if (habit && habit.name.toLowerCase() === habitName.toLowerCase()) count += 1;
       });
     });
+    /* A ticked routine is a completed habit too. */
+    (state().routines || []).forEach(function (routine) {
+      if (String(routine.name || '').toLowerCase() !== habitName.toLowerCase()) return;
+      count += routineTickDates(routine).length;
+    });
     return count;
+  }
+
+  /* A daily routine and a challenge habit are the same thing to the user, so
+     both feed the same numbers. */
+  function routineTickDates(routine) {
+    const doneMap = state().routineDone || {};
+    return Object.keys(doneMap).filter(function (date) {
+      return (doneMap[date] || []).indexOf(routine.id) !== -1;
+    });
+  }
+
+  /* Routines saved before the hours field borrow the hours of the habit with the
+     same name, then fall back to one hour. */
+  function routineHours(routine) {
+    const direct = Number(routine && routine.hours);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const name = String((routine && routine.name) || '').toLowerCase();
+    let found = 0;
+    state().challenges.forEach(function (challenge) {
+      Object.keys(challenge.weekPlans || {}).forEach(function (week) {
+        (challenge.weekPlans[week] || []).forEach(function (habit) {
+          if (found) return;
+          if (String(habit.name || '').toLowerCase() === name) found = Number(habit.hours) || 0;
+        });
+      });
+    });
+    return found || 1;
+  }
+
+  function routineSeconds(routine) {
+    return routineTickDates(routine).length * routineHours(routine) * 3600;
   }
 
   function challengeIncludedHobbies() {
@@ -626,6 +662,12 @@
         });
       });
     });
+    (state().routines || []).forEach(function (routine) {
+      if (routine.categoryId !== categoryId) return;
+      const key = String(routine.name || '').toLowerCase();
+      map[key] = map[key] || { name: routine.name, seconds: 0, hours: routineHours(routine) };
+      map[key].seconds += routineSeconds(routine);
+    });
     return Object.keys(map).map(function (key) { return map[key]; }).sort(function (a, b) { return b.seconds - a.seconds; });
   }
 
@@ -644,6 +686,10 @@
         (skill.adjustments || []).forEach(function (a) { seconds += a.seconds || 0; });
       });
     });
+    (state().routines || []).forEach(function (routine) {
+      if (routine.categoryId !== categoryId) return;
+      seconds += routineSeconds(routine);
+    });
     return Math.max(0, seconds);
   }
 
@@ -656,5 +702,6 @@
     focusScore, focusLabel, focusDelta,
     monthScore, yearScore, bandFor, bandColor, messageFor, monthSummary, yearSummary,
     habitCompletions, challengeIncludedHobbies, categoryTime, habitTime, hobbyHabitTime,
+    routineHours, routineSeconds,
   };
 })();

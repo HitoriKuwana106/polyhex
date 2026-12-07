@@ -306,6 +306,69 @@
     '</section>';
   }
 
+  /* ---------------------------- routine history ----------------------------- */
+  /* The previous days' routine tasks: what was scheduled, what was ticked. Ticks
+     outlive the routine, so a deleted routine is still named here. */
+  function routineDays(limit) {
+    const routines = PH.state.routines || [];
+    const doneMap = PH.state.routineDone || {};
+    const byId = new Map(routines.map(function (routine) { return [routine.id, routine]; }));
+    const days = [];
+    for (let i = 1; i <= limit; i += 1) {
+      const key = U.addDays(U.todayKey(), -i);
+      const dow = U.parseKey(key).getDay();
+      const scheduled = routines.filter(function (routine) {
+        const repeat = Array.isArray(routine.days) && routine.days.length ? routine.days : [0, 1, 2, 3, 4, 5, 6];
+        if (repeat.indexOf(dow) === -1) return false;
+        /* A routine cannot have been scheduled before it was created. */
+        return !routine.createdAt || U.dateKey(new Date(routine.createdAt)) <= key;
+      });
+      const doneIds = doneMap[key] || [];
+      if (!scheduled.length && !doneIds.length) continue;
+      const tasks = scheduled.map(function (routine) {
+        return { name: routine.name, done: doneIds.indexOf(routine.id) !== -1 };
+      });
+      doneIds.forEach(function (id) {
+        if (scheduled.some(function (routine) { return routine.id === id; })) return;
+        const gone = byId.get(id);
+        tasks.push({ name: gone ? gone.name : 'Removed routine', done: true });
+      });
+      days.push({
+        key: key,
+        tasks: tasks,
+        done: tasks.filter(function (task) { return task.done; }).length,
+      });
+    }
+    return days;
+  }
+
+  function openRoutineHistory() {
+    const days = routineDays(30);
+    PH.ui.openModal({
+      title: 'Routine history',
+      subtitle: days.length
+        ? 'The last ' + days.length + ' days that had routine tasks.'
+        : 'Past daily routine tasks, day by day.',
+      size: 'wide',
+      body: days.length
+        ? '<div class="routine-history">' + days.map(function (day) {
+            return '<div class="rh-day">' +
+              '<div class="rh-head"><span>' + U.fmtDate(day.key, 'long') + '</span>' +
+                '<b>' + day.done + ' / ' + day.tasks.length + ' done</b></div>' +
+              '<div class="rh-tasks">' + day.tasks.map(function (task) {
+                return '<span class="rh-task ' + (task.done ? 'done' : '') + '">' +
+                  PH.icon(task.done ? 'check' : 'close', 'ico-sm') + U.escapeHTML(task.name) + '</span>';
+              }).join('') + '</div>' +
+            '</div>';
+          }).join('') + '</div>'
+        : '<p class="modal-note">No routine history yet. Tick a routine and its past days appear here.</p>',
+      actions: [
+        { label: 'Close', kind: 'ghost' },
+        { label: 'Open calendar', kind: 'primary', onClick: function () { PH.go('calendar'); } },
+      ],
+    });
+  }
+
   function render(el) {
     /* The journals card and the day grid read the cached journal list, so an
        entry that only exists as a file would never show up. Fold the folder in
@@ -327,6 +390,7 @@
             '<button class="icon-btn" data-month-move="1" aria-label="Next month">' + PH.icon('chevron-right') + '</button>' +
           '</div>' +
           '<button class="btn outline sm" data-month-today>Today</button>' +
+          '<button class="btn outline sm" data-routine-history>Routine history</button>' +
           '<button class="btn primary" data-add-journal>' + PH.icon('plus') + 'Journal</button>' +
         '</div>' +
       '</div>' +
@@ -359,6 +423,9 @@
     el.querySelectorAll('[data-add-journal]').forEach(function (btn) {
       btn.onclick = function () { openJournal(U.todayKey()); };
     });
+    el.querySelectorAll('[data-routine-history]').forEach(function (btn) {
+      btn.onclick = openRoutineHistory;
+    });
     el.querySelectorAll('[data-open-journal]').forEach(function (btn) {
       btn.onclick = function () { openJournal(btn.dataset.openJournal); };
     });
@@ -386,5 +453,5 @@
     PH.ui.bindSetup(el);
   }
 
-  PH.pages.calendar = { render: render, showMonth: showMonth, openDayModal: openDayModal };
+  PH.pages.calendar = { render: render, showMonth: showMonth, openDayModal: openDayModal, openRoutineHistory: openRoutineHistory };
 })();

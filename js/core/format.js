@@ -164,7 +164,6 @@
     const whole = Math.floor(h + 1e-9);
     const frac = h - whole;
     if (frac < 1e-9) return whole;
-    if (frac >= 0.6 - 1e-9) return whole + 1;
     const tenths = Math.floor(frac * 10 + 1e-9) / 10;
     return whole + (tenths < 0.1 ? 0.1 : tenths);
   }

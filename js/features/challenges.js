@@ -730,6 +730,9 @@
             categories.map(function (cat) { return '<option value="' + cat.id + '"' + (editing && routine.categoryId === cat.id ? ' selected' : '') + '>' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
           '</select></div></div>' +
         '</div>' +
+        '<div class="field"><label for="rt-hours">Hours per time</label>' +
+          '<input class="input" id="rt-hours" type="number" min="0.1" step="0.1" value="' + (editing ? (Number(routine.hours) || 1) : 1) + '">' +
+          '<span class="hint">The time one tick is worth in Analysis.</span></div>' +
         '<div class="field"><label>Repeat</label>' +
           '<div class="flex wrap" style="gap:4px" id="rt-days">' +
             '<label class="check" style="padding:6px 8px"><input type="checkbox" data-all-days><span class="box">' + PH.icon('check') + '</span><span>Every day</span></label>' +
@@ -855,6 +858,8 @@
           el.querySelector('#rt-name').value = habit.name;
           el.querySelector('#rt-section').value = habit.section || 'mind';
           el.querySelector('#rt-category').value = habit.categoryId || '';
+          const hoursField = el.querySelector('#rt-hours');
+          if (hoursField) hoursField.value = habit.hours || 1;
           paintPicker(el);
         };
       });
@@ -866,12 +871,15 @@
       if (!name) { PH.ui.toast('Name the routine.', 'err'); return false; }
       const days = Array.from(el.querySelectorAll('[data-day]')).filter(function (b) { return b.checked; }).map(function (b) { return Number(b.dataset.day); });
       if (!days.length) { PH.ui.toast('Pick at least one day.', 'err'); return false; }
+      const hours = Number(el.querySelector('#rt-hours').value);
+      if (!(hours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
       const record = {
         id: editing ? routine.id : U.uid('routine'),
         name: name,
         section: el.querySelector('#rt-section').value,
         categoryId: el.querySelector('#rt-category').value || null,
         days: days,
+        hours: hours,
         createdAt: editing ? routine.createdAt : new Date().toISOString(),
       };
       let merged = false;
@@ -880,7 +888,7 @@
       } else {
         /* Choosing an existing habit should not duplicate the routine. */
         const same = PH.state.routines.find(function (r) { return r.name.toLowerCase() === record.name.toLowerCase(); });
-        if (same) { Object.assign(same, { section: record.section, categoryId: record.categoryId, days: record.days }); merged = true; }
+        if (same) { Object.assign(same, { section: record.section, categoryId: record.categoryId, days: record.days, hours: record.hours }); merged = true; }
         else { PH.state.routines.push(record); PH.store.addInteraction(1); }
       }
       PH.store.commit();
@@ -906,7 +914,7 @@
           ? '<span class="rcheck locked" aria-hidden="true">' + PH.icon('lock', 'ico-sm') + '</span>'
           : '<button class="rcheck" data-routine-tick="' + r.id + '" aria-label="' + (isDone ? 'Untick' : 'Tick') + ' ' + U.escapeHTML(r.name) + '" aria-pressed="' + isDone + '">' + PH.icon('check', 'ico-sm') + '</button>') +
         '<span class="rlabel">' + U.escapeHTML(r.name) + '</span>' +
-        '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + '</span>' +
+        '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + (r.hours ? ' · ' + U.hours(r.hours * 3600) : '') + '</span>' +
         '<button type="button" class="routine-edit" data-edit-routine="' + r.id + '" aria-label="Edit ' + U.escapeHTML(r.name) + '">' + PH.icon('pencil', 'ico-sm') + '</button>' +
         '<button type="button" class="routine-edit" data-del-routine="' + r.id + '" aria-label="Delete ' + U.escapeHTML(r.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>' +
       '</div>';
@@ -925,7 +933,8 @@
           : '<p class="tiny muted">No routine for today. Add one below, or a challenge to take over.</p>') +
         '<div class="routine-foot">' +
           '<button type="button" class="btn sm outline" data-add-routine>' + PH.icon('plus', 'ico-sm') + 'Add routine</button>' +
-          '<button class="btn outline" data-show-analysis>Show analysis</button>' +
+          '<button class="btn sm outline" data-show-analysis>Show analysis</button>' +
+          '<button type="button" class="btn sm outline" data-routine-history>Routine history</button>' +
           (all.length > routines.length
             ? '<span class="tiny muted">' + all.length + ' routine' + (all.length === 1 ? '' : 's') + ' in total, on other days</span>'
             : '') +
@@ -1056,6 +1065,9 @@
     el.querySelectorAll('[data-add-routine]').forEach(function (btn) { btn.onclick = guard(function () { openRoutineModal(null); }); });
     el.querySelectorAll('[data-show-analysis]').forEach(function (btn) {
       btn.onclick = guard(function () { PH.pages.summary.openRoutineAnalysis(); });
+    });
+    el.querySelectorAll('[data-routine-history]').forEach(function (btn) {
+      btn.onclick = guard(function () { PH.pages.calendar.openRoutineHistory(); });
     });
     el.querySelectorAll('[data-edit-challenge]').forEach(function (btn) {
       btn.onclick = guard(function () { openEditor(PH.store.challengeById(btn.dataset.editChallenge)); });

@@ -83,7 +83,7 @@ const blockText = await page.locator('[data-card="categories"]').innerText();
 expect('shows challenge habit row', /Read pages/.test(blockText), true);
 expect('shows its hours', /0\.5 hrs/.test(blockText), true);
 expect('shows routine habit row', /Scales/.test(blockText), true);
-expect('routine row labelled', /routine/.test(blockText), true);
+expect('routine row shows its hours', /Scales[\s\S]{0,40}?0 hrs/.test(blockText), true);
 expect('has per-habit Edit', (await page.locator('[data-edit-habit]').count()) >= 2, true);
 expect('has per-habit Delete', (await page.locator('[data-delete-habit]').count()) >= 2, true);
 expect('has Add habit button', (await page.locator('[data-add-habit]').count()), 2);

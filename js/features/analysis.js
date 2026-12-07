@@ -52,7 +52,7 @@
       const key = String(routine.name).toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
-      rows.push({ name: routine.name, seconds: 0, hours: null, source: 'routine' });
+      rows.push({ name: routine.name, seconds: PH.scoring.routineSeconds(routine), hours: null, source: 'routine' });
     });
     return rows;
   }
@@ -109,8 +109,8 @@
       const rowSection = routine.section || (category && category.section) || 'mind';
       if (rowSection !== section) return;
       const key = String(routine.name).toLowerCase();
-      if (map.has(key)) return;
-      map.set(key, { name: routine.name, seconds: 0, weeks: 0, category: category ? category.name : '', source: 'routine' });
+      if (map.has(key)) { map.get(key).seconds += PH.scoring.routineSeconds(routine); return; }
+      map.set(key, { name: routine.name, seconds: PH.scoring.routineSeconds(routine), weeks: 0, category: category ? category.name : '' });
     });
     return Array.from(map.values()).sort(function (a, b) { return b.seconds - a.seconds; });
   }
@@ -125,9 +125,8 @@
             rows.map(function (row) {
               const name = U.escapeHTML(row.name);
               return '<tr><td><span class="hrow-title">' + name + '</span>' +
-                  (row.category ? '<span class="cat">' + U.escapeHTML(row.category) + '</span>' : '') +
-                  (row.source === 'routine' ? '<span class="cat">Routine</span>' : '') + '</td>' +
-                '<td>' + (row.source === 'routine' && !row.seconds ? '—' : U.hours(row.seconds)) + '</td>' +
+                  (row.category ? '<span class="cat">' + U.escapeHTML(row.category) + '</span>' : '') + '</td>' +
+                '<td>' + U.hours(row.seconds) + '</td>' +
                 '<td class="h-row-actions"><button class="link-btn" data-rename-habit="' + name + '" aria-label="Edit ' + name + '">Edit</button>' +
                   '<button class="link-btn danger" data-remove-habit="' + name + '" aria-label="Delete ' + name + '">Delete</button></td></tr>';
             }).join('') + '</tbody></table>'
@@ -188,8 +187,8 @@
     const routines = (PH.state.routines || []).filter(function (routine) {
       return String(routine.name).toLowerCase() === lower;
     });
-    const hasHours = planHabits.length > 0;
-    const hours = hasHours ? (planHabits[0].hours || 1) : null;
+    const hasHours = planHabits.length > 0 || routines.length > 0;
+    const hours = hasHours ? Number((planHabits[0] && planHabits[0].hours) || (routines[0] && routines[0].hours) || 1) : null;
     PH.ui.openModal({
       title: 'Edit habit',
       body:
@@ -210,7 +209,7 @@
             if (!(nextHours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
           }
           planHabits.forEach(function (habit) { habit.name = next; if (hasHours) habit.hours = nextHours; });
-          routines.forEach(function (routine) { routine.name = next; });
+          routines.forEach(function (routine) { routine.name = next; if (hasHours) routine.hours = nextHours; });
           PH.store.commit();
           PH.refresh();
           PH.ui.toast('Habit updated', 'ok');
@@ -233,7 +232,7 @@
       title: 'Add a habit to ' + category.name,
       subtitle: target
         ? 'Goes into “' + target.title + '”, week ' + week + '.'
-        : 'No challenge is running in this section, so it is saved as a daily routine.',
+        : 'No challenge is running in this section, so it is saved as a daily routine — it still counts in Analysis.',
       body:
         '<div class="field"><label for="ah-name">Habit</label>' +
           '<input class="input" id="ah-name" placeholder="Read 10 pages" autofocus maxlength="60"></div>' +
@@ -258,7 +257,7 @@
             PH.state.routines.push({
               id: U.uid('routine'), name: habit, section: category.section,
               categoryId: category.id, days: [0, 1, 2, 3, 4, 5, 6],
-              createdAt: new Date().toISOString(),
+              hours: hours, createdAt: new Date().toISOString(),
             });
           }
           PH.store.commit();
@@ -448,7 +447,7 @@
                 ? habits.map(function (habit) {
                     const label = U.escapeHTML(habit.name);
                     return '<div class="cat-hobby"><span>' + label + '</span>' +
-                      '<b>' + (habit.source === 'routine' ? 'routine' : U.hours(habit.seconds)) + '</b>' +
+                      '<b>' + U.hours(habit.seconds) + '</b>' +
                       '<button class="link-btn" data-edit-habit="' + label + '" aria-label="Edit ' + label + '">Edit</button>' +
                       '<button class="link-btn danger" data-delete-habit="' + label + '" aria-label="Delete ' + label + '">Delete</button></div>';
                   }).join('')

@@ -238,6 +238,14 @@
 .routine-item .rsection { font: 500 9px var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted-2); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .routine-item .rcheck.locked { color: var(--muted-2); border-style: dashed; background: transparent; }
 .routine-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.routine-history { display: grid; gap: 10px; max-height: 58vh; overflow-y: auto; padding-right: 2px; }
+.rh-day { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.rh-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--soft); }
+.rh-head b { font: 500 11px var(--font-mono); letter-spacing: .04em; color: var(--muted); }
+.rh-tasks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rh-task { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
+.rh-task.done { color: var(--soft); border-color: var(--accent); }
+.rh-task svg { width: 12px; height: 12px; }
 .routine-disabled { padding: 10px 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 7px; }
 .routine-edit { color: var(--muted-2); }
 .routine-edit:hover { color: var(--text); }

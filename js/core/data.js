@@ -103,7 +103,8 @@
     (s.routines || []).forEach(function (routine) {
       const category = PH.store.categoryById(routine.categoryId);
       const section = routine.section || (category && category.section) || 'mind';
-      habitRow(routine.name, section, routine.categoryId, 'routine');
+      const row = habitRow(routine.name, section, routine.categoryId, 'routine');
+      if (scoring.routineSeconds) row.seconds += scoring.routineSeconds(routine);
     });
 
     const habits = Array.from(rows.values()).map(function (row) {

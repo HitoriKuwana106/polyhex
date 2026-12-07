@@ -360,12 +360,10 @@
       if (event.cancelable) event.preventDefault();
       drag.moved = true;
       const width = card.clientWidth || 1;
-      let offset = dx / width;
+      /* Positive offset means "towards the next page": the page follows the
+         finger, so swiping left moves the row left. */
+      let offset = -dx / width;
       offset = Math.max(-1, Math.min(1, offset));
-      /* No rewind: the first page has nothing to its right, the last nothing left. */
-      if ((drag.start === 0 && offset > 0) || (drag.start === count - 1 && offset < 0)) {
-        offset = Math.max(-0.02, Math.min(0.02, offset * 0.15));
-      }
       drag.offset = offset;
       setPos(drag.start + 1 + offset);
     }, { passive: false });
@@ -383,8 +381,8 @@
       const flick = Math.abs(offset * width) / elapsed > FLICK && Math.abs(offset) > 0.08;
       const commit = Math.abs(offset) > COMMIT_RATIO || flick;
       livePolite = true;
-      if (commit && offset < 0) queue(1);
-      else if (commit && offset > 0) queue(-1);
+      if (commit && offset > 0) queue(1);
+      else if (commit && offset < 0) queue(-1);
       else slideTo(gesture.start, 0);
       sync();
     }
