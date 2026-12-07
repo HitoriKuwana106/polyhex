@@ -8,8 +8,8 @@
     },
     {
       "name": "hours(2160s)",
-      "actual": "0.6 hrs",
-      "wanted": "0.6 hrs",
+      "actual": "1 hr",
+      "wanted": "1 hr",
       "ok": true
     },
     {

@@ -929,7 +929,7 @@
         (challengeRunning
           ? '<span class="rcheck locked" aria-hidden="true">' + PH.icon('lock', 'ico-sm') + '</span>'
           : '<button class="rcheck" data-routine-tick="' + r.id + '" aria-label="' + (isDone ? 'Untick' : 'Tick') + ' ' + U.escapeHTML(r.name) + '" aria-pressed="' + isDone + '">' + PH.icon('check', 'ico-sm') + '</button>') +
-        '<span class="rlabel">' + U.escapeHTML(r.name) + '<span class="rhours">' + U.hours((Number(r.hours) || 1) * 3600) + '</span></span>' +
+        '<span class="rlabel">' + U.escapeHTML(r.name) + '<span class="rhours">' + U.hours(PH.scoring.routineHours(r) * 3600) + '</span></span>' +
         '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + '</span>' +
         '<button type="button" class="routine-edit" data-edit-routine="' + r.id + '" aria-label="Edit ' + U.escapeHTML(r.name) + '">' + PH.icon('pencil', 'ico-sm') + '</button>' +
         '<button type="button" class="routine-edit" data-del-routine="' + r.id + '" aria-label="Delete ' + U.escapeHTML(r.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>' +

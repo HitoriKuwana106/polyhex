@@ -165,6 +165,9 @@
     const frac = h - whole;
     if (frac < 1e-9) return whole;
     const tenths = Math.floor(frac * 10 + 1e-9) / 10;
+    /* The carry the comment above asks for: 0.1–0.5 read as they are, 0.6–0.9
+       roll the hour over, so 0.6 hrs reads as 1 hr and 1.8 hrs as 2 hrs. */
+    if (tenths >= 0.6) return whole + 1;
     return whole + (tenths < 0.1 ? 0.1 : tenths);
   }
 

@@ -188,7 +188,7 @@
       return String(routine.name).toLowerCase() === lower;
     });
     const hasHours = planHabits.length > 0 || routines.length > 0;
-    const hours = hasHours ? Number((planHabits[0] && planHabits[0].hours) || (routines[0] && routines[0].hours) || 1) : null;
+    const hours = hasHours ? Number((planHabits[0] && planHabits[0].hours) || (routines[0] && PH.scoring.routineHours(routines[0])) || 1) : null;
     PH.ui.openModal({
       title: 'Edit habit',
       body:

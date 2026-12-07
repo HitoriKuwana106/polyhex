@@ -452,7 +452,7 @@
        history button as the day itself. */
     const actions = [{ label: 'Cancel', kind: 'ghost' }];
     if (opts.routineHistory && PH.pages.calendar) {
-      actions.push({ label: 'Routine history', kind: 'outline', onClick: function () { PH.pages.calendar.openRoutineHistory(); } });
+      actions.push({ label: 'Routine history', kind: 'outline', onClick: function () { PH.pages.calendar.openRoutineHistory(opts.routineHistoryDate); } });
     }
     actions.push({
           label: 'Add reminder', kind: 'primary',

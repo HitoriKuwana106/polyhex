@@ -144,7 +144,7 @@
         '</div>',
       actions: [
         { label: 'Close', kind: 'ghost' },
-        { label: 'Routine history', kind: 'outline', onClick: openRoutineHistory },
+        { label: 'Routine history', kind: 'outline', onClick: function () { openRoutineHistory(key); } },
         { label: journal ? 'Open journal' : 'Write journal', kind: 'primary', onClick: function () { openJournal(key); } },
       ],
       onMount: function (el) {
@@ -167,7 +167,7 @@
           }).catch(function () { /* the cached state stands */ });
         }
         const add = el.querySelector('[data-add-event]');
-        if (add) add.onclick = guard(function () { PH.ui.closeAllModals(); PH.pages.home.openReminderModal(key, { routineHistory: true }); });
+        if (add) add.onclick = guard(function () { PH.ui.closeAllModals(); PH.pages.home.openReminderModal(key, { routineHistory: true, routineHistoryDate: key }); });
         el.querySelectorAll('[data-del-event]').forEach(function (btn) {
           btn.onclick = guard(function () {
             PH.store.removeReminder(btn.dataset.delEvent);
@@ -321,54 +321,61 @@
     return {
       name: routine.name,
       done: done,
-      hours: Number(routine.hours) || 1,
+      hours: PH.scoring.routineHours(routine),
       hobby: routineHobbyLabel(routine),
     };
   }
 
   function routineDays(limit) {
-    const routines = PH.state.routines || [];
-    const doneMap = PH.state.routineDone || {};
-    const byId = new Map(routines.map(function (routine) { return [routine.id, routine]; }));
     const days = [];
     for (let i = 1; i <= limit; i += 1) {
-      const key = U.addDays(U.todayKey(), -i);
-      const dow = U.parseKey(key).getDay();
-      const scheduled = routines.filter(function (routine) {
-        const repeat = Array.isArray(routine.days) && routine.days.length ? routine.days : [0, 1, 2, 3, 4, 5, 6];
-        if (repeat.indexOf(dow) === -1) return false;
-        /* A routine cannot have been scheduled before it was created. */
-        return !routine.createdAt || U.dateKey(new Date(routine.createdAt)) <= key;
-      });
-      const doneIds = doneMap[key] || [];
-      if (!scheduled.length && !doneIds.length) continue;
-      const tasks = scheduled.map(function (routine) {
-        return routineTaskRow(routine, doneIds.indexOf(routine.id) !== -1);
-      });
-      doneIds.forEach(function (id) {
-        if (scheduled.some(function (routine) { return routine.id === id; })) return;
-        const gone = byId.get(id);
-        tasks.push(routineTaskRow(gone || { name: 'Removed routine' }, true));
-      });
-      days.push({
-        key: key,
-        tasks: tasks,
-        done: tasks.filter(function (task) { return task.done; }).length,
-      });
+      const day = routineDay(U.addDays(U.todayKey(), -i));
+      if (day.tasks.length) days.push(day);
     }
     return days;
   }
 
-  function openRoutineHistory() {
-    const days = routineDays(30);
+  /* One day on its own: the calendar shows the routines of the day the user
+     opened, not the whole history. */
+  function routineDay(key) {
+    const routines = PH.state.routines || [];
+    const doneMap = PH.state.routineDone || {};
+    const byId = new Map(routines.map(function (routine) { return [routine.id, routine]; }));
+    const dow = U.parseKey(key).getDay();
+    const scheduled = routines.filter(function (routine) {
+      const repeat = Array.isArray(routine.days) && routine.days.length ? routine.days : [0, 1, 2, 3, 4, 5, 6];
+      if (repeat.indexOf(dow) === -1) return false;
+      /* A routine cannot have been scheduled before it was created. */
+      return !routine.createdAt || U.dateKey(new Date(routine.createdAt)) <= key;
+    });
+    const doneIds = doneMap[key] || [];
+    const tasks = scheduled.map(function (routine) {
+      return routineTaskRow(routine, doneIds.indexOf(routine.id) !== -1);
+    });
+    doneIds.forEach(function (id) {
+      if (scheduled.some(function (routine) { return routine.id === id; })) return;
+      tasks.push(routineTaskRow(byId.get(id) || { name: 'Removed routine' }, true));
+    });
+    return {
+      key: key,
+      tasks: tasks,
+      done: tasks.filter(function (task) { return task.done; }).length,
+    };
+  }
+
+  /* Opened from a day, only that day is listed; opened from the calendar head
+     or the journals card, the last days that had routine tasks are. */
+  function openRoutineHistory(dayKey) {
+    const days = dayKey ? [routineDay(dayKey)] : routineDays(30);
+    const only = dayKey ? days[0] : null;
     PH.ui.openModal({
       title: 'Routine history',
-      subtitle: days.length
-        ? 'The last ' + days.length + ' days that had routine tasks.'
-        : 'Past daily routine tasks, day by day.',
+      subtitle: only
+        ? (only.tasks.length ? 'This day only — ' + only.done + ' / ' + only.tasks.length + ' done.' : 'This day only.')
+        : (days.length ? 'The last ' + days.length + ' days that had routine tasks.' : 'Past daily routine tasks, day by day.'),
       size: 'wide',
-      body: days.length
-        ? '<div class="routine-history">' + days.map(function (day) {
+      body: (only ? only.tasks.length : days.length)
+        ? '<div class="routine-history">' + (only ? [only] : days).map(function (day) {
             return '<div class="rh-day">' +
               '<div class="rh-head"><span>' + U.fmtDate(day.key, 'long') + '</span>' +
                 '<b>' + day.done + ' / ' + day.tasks.length + ' done</b></div>' +
@@ -383,7 +390,7 @@
               }).join('') + '</div>' +
             '</div>';
           }).join('') + '</div>'
-        : '<p class="modal-note">No routine history yet. Tick a routine and its past days appear here.</p>',
+        : '<p class="modal-note">' + (only ? 'No routine tasks on this day.' : 'No routine history yet. Tick a routine and its past days appear here.') + '</p>',
       actions: [{ label: 'Close', kind: 'primary' }],
     });
   }
@@ -443,7 +450,7 @@
       btn.onclick = function () { openJournal(U.todayKey()); };
     });
     el.querySelectorAll('[data-routine-history]').forEach(function (btn) {
-      btn.onclick = openRoutineHistory;
+      btn.onclick = function () { openRoutineHistory(); };
     });
     el.querySelectorAll('[data-open-journal]').forEach(function (btn) {
       btn.onclick = function () { openJournal(btn.dataset.openJournal); };
@@ -463,7 +470,7 @@
         }).join('') + '</div>',
         actions: [
           { label: 'Close', kind: 'ghost' },
-          { label: 'Routine history', kind: 'outline', onClick: openRoutineHistory },
+          { label: 'Routine history', kind: 'outline', onClick: function () { openRoutineHistory(); } },
         ],
         onMount: function (modalEl) {
           modalEl.querySelectorAll('[data-open-journal]').forEach(function (btn) {

@@ -596,22 +596,31 @@
     });
   }
 
-  /* Routines saved before the hours field borrow the hours of the habit with the
-     same name, then fall back to one hour. */
-  function routineHours(routine) {
-    const direct = Number(routine && routine.hours);
-    if (Number.isFinite(direct) && direct > 0) return direct;
-    const name = String((routine && routine.name) || '').toLowerCase();
+  /* The hours one tick of a habit is worth. A routine repeats a habit, so when
+     the routine still carries the untouched one-hour default the habit's own
+     hours win; otherwise the routine's saved hours stand. */
+  function matchingHabitHours(name) {
+    const wanted = String(name || '').toLowerCase();
+    if (!wanted) return 0;
     let found = 0;
     state().challenges.forEach(function (challenge) {
+      if (found) return;
       Object.keys(challenge.weekPlans || {}).forEach(function (week) {
         (challenge.weekPlans[week] || []).forEach(function (habit) {
           if (found) return;
-          if (String(habit.name || '').toLowerCase() === name) found = Number(habit.hours) || 0;
+          if (String(habit.name || '').toLowerCase() === wanted) found = Number(habit.hours) || 0;
         });
       });
     });
-    return found || 1;
+    return found;
+  }
+
+  function routineHours(routine) {
+    const direct = Number(routine && routine.hours);
+    const stored = Number.isFinite(direct) && direct > 0 ? direct : 0;
+    const habit = matchingHabitHours(routine && routine.name);
+    if (habit > 0 && (!stored || stored === 1)) return habit;
+    return stored || habit || 1;
   }
 
   function routineSeconds(routine) {

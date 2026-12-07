@@ -241,6 +241,8 @@ expect('history uses the routine checklist, not pills', historyStyle.pills === 0
 expect('history shows a check per task', historyStyle.checks, historyStyle.rows);
 expect('history is read-only', historyStyle.editable, 0);
 expect('history keeps hours beside every habit name', historyStyle.hours === historyStyle.rows && historyStyle.rows > 0, true);
+const historyDays = await page.evaluate(() => document.querySelectorAll('#modal-layer .rh-day').length);
+expect('history opened from a day lists only that day', historyDays, 1);
 await page.screenshot({ path: path.join(artifacts, 'routine-history.png') });
 
 /* Add event on a day opens the reminder dialog with the same history button. */
@@ -274,6 +276,55 @@ const phone = await page.evaluate(() => {
 });
 expect('the history button is visible on a phone', phone.visible, true);
 expect('the calendar header does not overflow on a phone', phone.overflow, false);
+
+/* The header button has no day behind it, so it keeps the last days. */
+await page.click('[data-routine-history]');
+await page.waitForTimeout(600);
+const headHistory = await page.evaluate(() => ({
+  days: document.querySelectorAll('#modal-layer .rh-day').length,
+  text: document.querySelector('#modal-layer').textContent,
+}));
+expect('the calendar header history still lists the last days', /The last \d+ days/.test(headHistory.text), true);
+await page.click('#modal-layer button:has-text("Close")').catch(() => {});
+
+/* ------------------- hours carry at 0.6 and follow the habit --------------- */
+const hoursText = await page.evaluate(() => ({
+  third: PH.util.hours(0.3 * 3600),
+  six: PH.util.hours(0.6 * 3600),
+  pointNine: PH.util.hours(0.9 * 3600),
+  onePointFour: PH.util.hours(1.4 * 3600),
+  onePointEight: PH.util.hours(1.8 * 3600),
+  eleven: PH.util.hours(11 * 3600),
+}));
+expect('0.3 hrs stays 0.3 hrs', hoursText.third, '0.3 hrs');
+expect('0.6 hrs carries to 1 hr', hoursText.six, '1 hr');
+expect('0.9 hrs carries to 1 hr', hoursText.pointNine, '1 hr');
+expect('1.4 hrs keeps its tenth', hoursText.onePointFour, '1.4 hrs');
+expect('1.8 hrs carries to 2 hrs', hoursText.onePointEight, '2 hrs');
+expect('whole hours stay whole', hoursText.eleven, '11 hrs');
+
+/* A routine that repeats a habit is worth the habit's hours, not the 1-hour
+   default the routine form starts with. */
+const borrowed = await page.evaluate(() => {
+  const today = PH.util.todayKey();
+  PH.state.challenges = PH.state.challenges || [];
+  const challenge = { id: 'ch_test_hours', title: 'Hours test', section: 'body', status: 'active',
+    weekPlans: { 1: [{ id: 'h_test_hours', name: 'Jump rope', hours: 0.3, categoryId: 'cat_exercise', section: 'body' }] }, checks: {} };
+  PH.state.challenges.push(challenge);
+  PH.state.routines.push({ id: 'r_test_hours', name: 'Jump rope', section: 'body', categoryId: 'cat_exercise',
+    days: [0, 1, 2, 3, 4, 5, 6], hours: 1, createdAt: new Date().toISOString() });
+  PH.state.routineDone[today] = (PH.state.routineDone[today] || []).concat(['r_test_hours']);
+  PH.store.commit();
+  const routine = PH.state.routines.find((r) => r.id === 'r_test_hours');
+  return {
+    hours: PH.scoring.routineHours(routine),
+    seconds: PH.scoring.routineSeconds(routine),
+    habitHours: Number(challenge.weekPlans[1][0].hours),
+  };
+});
+expect('a routine borrows the hours of the habit it repeats', borrowed.hours, 0.3);
+expect('its ticks are worth the habit hours', borrowed.seconds, 1080);
+expect('the habit itself is unchanged', borrowed.habitHours, 0.3);
 
 expect('no page errors', errors.length, 0);
 if (errors.length) console.log(errors.slice(0, 5));

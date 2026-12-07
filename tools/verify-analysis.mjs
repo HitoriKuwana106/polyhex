@@ -73,7 +73,8 @@ await page.waitForTimeout(600);
 
 // --- hours formatting -------------------------------------------------------
 expect('hours(1800s)', await page.evaluate(() => PH.util.hours(1800)), '0.5 hrs');
-expect('hours(2160s)', await page.evaluate(() => PH.util.hours(2160)), '0.6 hrs');
+/* Tenths carry at 0.6: 0.6 hrs reads as the next whole hour. */
+expect('hours(2160s)', await page.evaluate(() => PH.util.hours(2160)), '1 hr');
 expect('hours(3600s)', await page.evaluate(() => PH.util.hours(3600)), '1 hr');
 expect('hours(4320s)', await page.evaluate(() => PH.util.hours(4320)), '1.2 hrs');
 expect('hours(21600s)', await page.evaluate(() => PH.util.hours(21600)), '6 hrs');
