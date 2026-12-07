@@ -1,6 +1,6 @@
 /* PolyHex — offline shell. Network first so a fresh build always wins, with the
    last good copy as the fallback when the device is offline. */
-const VERSION = 'polyhex-v22';
+const VERSION = 'polyhex-v24';
 /* Absolute URLs so Android can fetch the artwork even when the app was closed
    when the notification fired. A relative path resolves against the worker, but
    the icon loader is not the worker and a miss falls back to the blue bell. */

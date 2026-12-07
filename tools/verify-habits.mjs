@@ -110,22 +110,38 @@ const sizes = await page.evaluate(() => {
   return { add: rect(add), show: rect(show), history: !!rh };
 });
 expect('Show analysis is the same height as Add routine', sizes.show.h, sizes.add.h);
-expect('Routine history button sits in the footer', sizes.history, true);
+expect('Routine history no longer sits on the daily routine', sizes.history, false);
 
 /* -------------------------- add a routine with hours ----------------------- */
+/* The hobby is picked first, the way a user adds a habit to a section. */
+await page.evaluate(() => {
+  PH.state.categories.push({ id: 'cat_exercise', name: 'Exercise', section: 'body', color: '#7ab8ff' });
+  PH.store.commit();
+  PH.refresh();
+});
 await page.click('.routine-foot [data-add-routine]');
 await page.waitForSelector('#rt-hours', { timeout: 20000 });
 const hasHoursField = await page.evaluate(() => !!document.querySelector('#rt-hours'));
 expect('add routine asks for hours per time', hasHoursField, true);
+await page.click('#modal-layer [data-pick-hobby="cat_exercise"]');
 await page.fill('#rt-name', 'Morning walk');
 await page.fill('#rt-hours', '0.5');
 await page.click('#modal-layer button:has-text("Add routine")');
 await page.waitForTimeout(900);
 const saved = await page.evaluate(() => {
   const routine = PH.state.routines.find((r) => r.name === 'Morning walk');
-  return routine ? { hours: routine.hours, days: routine.days.length } : null;
+  return routine ? { hours: routine.hours, days: routine.days.length, categoryId: routine.categoryId } : null;
 });
 expect('the routine saves its hours', saved && saved.hours, 0.5);
+expect('a habit added on the daily routine saves to its hobby', saved && saved.categoryId, 'cat_exercise');
+
+const routineRow = await page.evaluate(() => {
+  const item = Array.from(document.querySelectorAll('.routine-item')).find((el) => /Morning walk/.test(el.textContent));
+  return item ? { right: item.querySelector('.rsection').textContent.trim(), name: item.querySelector('.rlabel').textContent.trim() } : null;
+});
+expect('the routine row shows only the hobby on the right', routineRow && routineRow.right, 'Exercise');
+expect('the routine row keeps its hours beside the name', /^Morning walk\s*0\.5 hrs$/.test(routineRow ? routineRow.name : ''), true);
+expect('the routine right text carries no hours', /hr/i.test(routineRow ? routineRow.right : ''), false);
 
 const routineId = await page.evaluate(() => PH.state.routines.find((r) => r.name === 'Morning walk').id);
 await page.click(`[data-routine-tick="${routineId}"]`);
@@ -143,7 +159,7 @@ expect('a routine tick carries its hours', ticked.seconds, 1800);
 await page.evaluate(() => {
   PH.state.categories.push({ id: 'cat_piano', name: 'Piano', section: 'mind', color: '#4ec97f' });
   PH.state.analysis = PH.state.analysis || {};
-  PH.state.analysis.tab = 'mind';
+  PH.state.analysis.tab = 'body';
   PH.state.analysis.view = '2d';
   PH.store.commit();
 });
@@ -156,6 +172,12 @@ expect('Analysis shows its ticked hours', /Morning walk[\s\S]{0,60}?0\.5 hrs/.te
 expect('Analysis no longer separates routines', /routine/i.test(habitCard), false);
 
 /* Add a habit from Analysis: it becomes a routine (the one habit list) with hours. */
+await page.evaluate(() => {
+  PH.state.analysis.tab = 'mind';
+  PH.store.commit();
+  PH.refresh();
+});
+await page.waitForSelector('.cat-block:has-text("Piano")', { timeout: 30000 });
 await page.click('.cat-block:has-text("Piano") [data-add-habit]');
 await page.waitForSelector('#ah-name', { timeout: 20000 });
 await page.fill('#ah-name', 'Scales');
@@ -172,6 +194,17 @@ const afterAdd = await page.locator('[data-card="categories"]').innerText();
 expect('the added habit appears in its hobby', /Scales/.test(afterAdd), true);
 expect('the hobby shows its hours', /Scales[\s\S]{0,40}?0 hrs/.test(afterAdd), true);
 
+/* The routine created on the daily routine must appear under its hobby too. */
+await page.evaluate(() => {
+  PH.state.analysis.tab = 'body';
+  PH.store.commit();
+  PH.refresh();
+});
+await page.waitForSelector('[data-card="categories"]', { timeout: 60000 });
+await page.waitForTimeout(600);
+const bodyHobbies = await page.locator('[data-card="categories"]').innerText();
+expect('the daily routine lands in the hobby section of Analysis', /Exercise[\s\S]*Morning walk/.test(bodyHobbies), true);
+
 /* ---------------------- previous routine tasks on the calendar ------------- */
 await page.evaluate(() => {
   const yesterday = PH.util.addDays(PH.util.todayKey(), -1);
@@ -182,17 +215,49 @@ await page.evaluate(() => {
   PH.go('calendar');
 });
 await page.waitForSelector('[data-routine-history]', { timeout: 30000 });
-await page.click('[data-routine-history]');
+const yesterday = await page.evaluate(() => PH.util.addDays(PH.util.todayKey(), -1));
+await page.click(`[data-day="${yesterday}"]`);
+await page.waitForTimeout(500);
+const dayModal = await page.locator('#modal-layer').innerText();
+expect('a calendar day offers routine history', /Routine history/.test(dayModal), true);
+await page.click('#modal-layer button:has-text("Routine history")');
 await page.waitForTimeout(700);
 const history = await page.locator('#modal-layer').innerText();
 const yesterdayLabel = await page.evaluate(() => PH.util.fmtDate(PH.util.addDays(PH.util.todayKey(), -1), 'long'));
-expect('calendar has a routine history button', /Routine history/.test(history), true);
 expect('history lists yesterday', history.indexOf(yesterdayLabel) !== -1, true);
 expect('history shows the previous tick', /1 \/ 1 done/.test(history), true);
 expect('history names the task', /Morning walk/.test(history), true);
+const historyStyle = await page.evaluate(() => {
+  const modal = document.querySelector('#modal-layer .modal');
+  return {
+    pills: modal.querySelectorAll('.rh-task').length,
+    rows: modal.querySelectorAll('.routine-item').length,
+    checks: modal.querySelectorAll('.routine-item .rcheck').length,
+    editable: modal.querySelectorAll('.routine-item button, .routine-item [contenteditable="true"]').length,
+    hours: modal.querySelectorAll('.routine-item .rhours').length,
+  };
+});
+expect('history uses the routine checklist, not pills', historyStyle.pills === 0 && historyStyle.rows > 0, true);
+expect('history shows a check per task', historyStyle.checks, historyStyle.rows);
+expect('history is read-only', historyStyle.editable, 0);
+expect('history keeps hours beside every habit name', historyStyle.hours === historyStyle.rows && historyStyle.rows > 0, true);
 await page.screenshot({ path: path.join(artifacts, 'routine-history.png') });
 
-/* The calendar header gained one more button; the phone must not scroll sideways. */
+/* Add event on a day opens the reminder dialog with the same history button. */
+await page.click('#modal-layer button:has-text("Close")').catch(() => {});
+await page.click(`[data-day="${yesterday}"]`);
+await page.waitForTimeout(400);
+await page.click('#modal-layer [data-add-event]');
+await page.waitForTimeout(400);
+const reminder = await page.evaluate(() => ({
+  form: !!document.querySelector('#rem-title'),
+  history: /Routine history/.test(document.querySelector('#modal-layer').innerText),
+}));
+expect('a calendar day can add an event', reminder.form, true);
+expect('the calendar reminder dialog offers routine history', reminder.history, true);
+await page.click('#modal-layer .modal-close').catch(() => {});
+
+/* The calendar header keeps its button; the phone must not scroll sideways. */
 await page.click('#modal-layer button:has-text("Close")').catch(() => {});
 await page.setViewportSize({ width: 390, height: 844 });
 await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });

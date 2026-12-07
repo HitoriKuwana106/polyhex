@@ -445,24 +445,16 @@
   }
 
   /* -------------------------------- reminders -------------------------------- */
-  function openReminderModal(date) {
+  function openReminderModal(date, options) {
     const targetDate = date || U.todayKey();
-    PH.ui.openModal({
-      title: 'Add reminder',
-      subtitle: 'Reminders and Calendar events are the same record.',
-      body:
-        '<div class="field"><label for="rem-title">Title</label><input class="input" id="rem-title" placeholder="Wind down, review the week…" maxlength="90" autofocus></div>' +
-        '<div class="form-grid">' +
-          '<div class="field"><label for="rem-date">Date</label><input class="input" type="date" id="rem-date" value="' + targetDate + '"></div>' +
-          '<div class="field"><label for="rem-time">Time</label><input class="input" type="time" id="rem-time" value="18:00"></div>' +
-        '</div>' +
-        '<div class="form-grid">' +
-          '<div class="field"><label for="rem-repeat">Repeat</label><div class="select-wrap"><select class="select" id="rem-repeat"><option value="none">Once</option><option value="daily">Every day</option><option value="weekly">Every week</option></select></div></div>' +
-          '<div class="field"><label for="rem-notify">Notify</label><label class="check" style="margin-top:2px"><input type="checkbox" id="rem-notify" checked><span class="box">' + PH.icon('check') + '</span><span>Send a notification</span></label></div>' +
-        '</div>',
-      actions: [
-        { label: 'Cancel', kind: 'ghost' },
-        {
+    const opts = options || {};
+    /* Opened from the calendar, the reminder dialog offers the same routine
+       history button as the day itself. */
+    const actions = [{ label: 'Cancel', kind: 'ghost' }];
+    if (opts.routineHistory && PH.pages.calendar) {
+      actions.push({ label: 'Routine history', kind: 'outline', onClick: function () { PH.pages.calendar.openRoutineHistory(); } });
+    }
+    actions.push({
           label: 'Add reminder', kind: 'primary',
           onClick: function (el) {
             const title = el.querySelector('#rem-title').value.trim();
@@ -482,8 +474,21 @@
             PH.refresh();
             PH.ui.toast('Reminder added', 'ok');
           },
-        },
-      ],
+        });
+    PH.ui.openModal({
+      title: 'Add reminder',
+      subtitle: 'Reminders and Calendar events are the same record.',
+      body:
+        '<div class="field"><label for="rem-title">Title</label><input class="input" id="rem-title" placeholder="Wind down, review the week…" maxlength="90" autofocus></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label for="rem-date">Date</label><input class="input" type="date" id="rem-date" value="' + targetDate + '"></div>' +
+          '<div class="field"><label for="rem-time">Time</label><input class="input" type="time" id="rem-time" value="18:00"></div>' +
+        '</div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label for="rem-repeat">Repeat</label><div class="select-wrap"><select class="select" id="rem-repeat"><option value="none">Once</option><option value="daily">Every day</option><option value="weekly">Every week</option></select></div></div>' +
+          '<div class="field"><label for="rem-notify">Notify</label><label class="check" style="margin-top:2px"><input type="checkbox" id="rem-notify" checked><span class="box">' + PH.icon('check') + '</span><span>Send a notification</span></label></div>' +
+        '</div>',
+      actions: actions,
     });
   }
 

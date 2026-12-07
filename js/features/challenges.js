@@ -830,8 +830,22 @@
                 : '<p class="tiny muted">No habits in this hobby yet. Name a new one below.</p>') +
             '</div>'
           : '');
+      if (!editing && hobby) {
+        const categorySelect = el.querySelector('#rt-category');
+        if (categorySelect && !categorySelect.value) categorySelect.value = hobby.id;
+      }
       box.querySelectorAll('[data-pick-hobby]').forEach(function (btn) {
-        btn.onclick = function () { hobbyId = btn.dataset.pickHobby; paintPicker(el); };
+        btn.onclick = function () {
+          hobbyId = btn.dataset.pickHobby;
+          /* The routine is saved inside the hobby picked here, so the habit
+             shows up in that hobby's Analysis block straight away. */
+          const category = PH.store.categoryById(hobbyId);
+          const categorySelect = el.querySelector('#rt-category');
+          if (categorySelect && category) categorySelect.value = category.id;
+          const sectionSelect = el.querySelector('#rt-section');
+          if (sectionSelect && category) sectionSelect.value = category.section;
+          paintPicker(el);
+        };
       });
       box.querySelector('[data-new-hobby]').onclick = function () {
         const form = box.querySelector('#rt-new-hobby');
@@ -873,11 +887,13 @@
       if (!days.length) { PH.ui.toast('Pick at least one day.', 'err'); return false; }
       const hours = Number(el.querySelector('#rt-hours').value);
       if (!(hours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
+      const categoryValue = el.querySelector('#rt-category').value;
+      const categoryId = categoryValue || (editing ? (routine.categoryId || null) : hobbyId) || null;
       const record = {
         id: editing ? routine.id : U.uid('routine'),
         name: name,
         section: el.querySelector('#rt-section').value,
-        categoryId: el.querySelector('#rt-category').value || null,
+        categoryId: categoryId,
         days: days,
         hours: hours,
         createdAt: editing ? routine.createdAt : new Date().toISOString(),
@@ -913,8 +929,8 @@
         (challengeRunning
           ? '<span class="rcheck locked" aria-hidden="true">' + PH.icon('lock', 'ico-sm') + '</span>'
           : '<button class="rcheck" data-routine-tick="' + r.id + '" aria-label="' + (isDone ? 'Untick' : 'Tick') + ' ' + U.escapeHTML(r.name) + '" aria-pressed="' + isDone + '">' + PH.icon('check', 'ico-sm') + '</button>') +
-        '<span class="rlabel">' + U.escapeHTML(r.name) + '</span>' +
-        '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + (r.hours ? ' · ' + U.hours(r.hours * 3600) : '') + '</span>' +
+        '<span class="rlabel">' + U.escapeHTML(r.name) + '<span class="rhours">' + U.hours((Number(r.hours) || 1) * 3600) + '</span></span>' +
+        '<span class="rsection">' + U.escapeHTML(category ? category.name : (PH.store.SECTION_LABELS[r.section] || '')) + '</span>' +
         '<button type="button" class="routine-edit" data-edit-routine="' + r.id + '" aria-label="Edit ' + U.escapeHTML(r.name) + '">' + PH.icon('pencil', 'ico-sm') + '</button>' +
         '<button type="button" class="routine-edit" data-del-routine="' + r.id + '" aria-label="Delete ' + U.escapeHTML(r.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>' +
       '</div>';
@@ -934,7 +950,6 @@
         '<div class="routine-foot">' +
           '<button type="button" class="btn sm outline" data-add-routine>' + PH.icon('plus', 'ico-sm') + 'Add routine</button>' +
           '<button class="btn sm outline" data-show-analysis>Show analysis</button>' +
-          '<button type="button" class="btn sm outline" data-routine-history>Routine history</button>' +
           (all.length > routines.length
             ? '<span class="tiny muted">' + all.length + ' routine' + (all.length === 1 ? '' : 's') + ' in total, on other days</span>'
             : '') +
@@ -1065,9 +1080,6 @@
     el.querySelectorAll('[data-add-routine]').forEach(function (btn) { btn.onclick = guard(function () { openRoutineModal(null); }); });
     el.querySelectorAll('[data-show-analysis]').forEach(function (btn) {
       btn.onclick = guard(function () { PH.pages.summary.openRoutineAnalysis(); });
-    });
-    el.querySelectorAll('[data-routine-history]').forEach(function (btn) {
-      btn.onclick = guard(function () { PH.pages.calendar.openRoutineHistory(); });
     });
     el.querySelectorAll('[data-edit-challenge]').forEach(function (btn) {
       btn.onclick = guard(function () { openEditor(PH.store.challengeById(btn.dataset.editChallenge)); });

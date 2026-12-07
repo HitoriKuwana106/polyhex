@@ -144,6 +144,7 @@
         '</div>',
       actions: [
         { label: 'Close', kind: 'ghost' },
+        { label: 'Routine history', kind: 'outline', onClick: openRoutineHistory },
         { label: journal ? 'Open journal' : 'Write journal', kind: 'primary', onClick: function () { openJournal(key); } },
       ],
       onMount: function (el) {
@@ -165,7 +166,8 @@
             }
           }).catch(function () { /* the cached state stands */ });
         }
-        if (add) add.onclick = guard(function () { PH.ui.closeAllModals(); PH.pages.home.openReminderModal(key); });
+        const add = el.querySelector('[data-add-event]');
+        if (add) add.onclick = guard(function () { PH.ui.closeAllModals(); PH.pages.home.openReminderModal(key, { routineHistory: true }); });
         el.querySelectorAll('[data-del-event]').forEach(function (btn) {
           btn.onclick = guard(function () {
             PH.store.removeReminder(btn.dataset.delEvent);
@@ -309,6 +311,21 @@
   /* ---------------------------- routine history ----------------------------- */
   /* The previous days' routine tasks: what was scheduled, what was ticked. Ticks
      outlive the routine, so a deleted routine is still named here. */
+  function routineHobbyLabel(routine) {
+    const category = PH.store.categoryById(routine.categoryId);
+    if (category) return category.name;
+    return PH.store.SECTION_LABELS[routine.section] || '';
+  }
+
+  function routineTaskRow(routine, done) {
+    return {
+      name: routine.name,
+      done: done,
+      hours: Number(routine.hours) || 1,
+      hobby: routineHobbyLabel(routine),
+    };
+  }
+
   function routineDays(limit) {
     const routines = PH.state.routines || [];
     const doneMap = PH.state.routineDone || {};
@@ -326,12 +343,12 @@
       const doneIds = doneMap[key] || [];
       if (!scheduled.length && !doneIds.length) continue;
       const tasks = scheduled.map(function (routine) {
-        return { name: routine.name, done: doneIds.indexOf(routine.id) !== -1 };
+        return routineTaskRow(routine, doneIds.indexOf(routine.id) !== -1);
       });
       doneIds.forEach(function (id) {
         if (scheduled.some(function (routine) { return routine.id === id; })) return;
         const gone = byId.get(id);
-        tasks.push({ name: gone ? gone.name : 'Removed routine', done: true });
+        tasks.push(routineTaskRow(gone || { name: 'Removed routine' }, true));
       });
       days.push({
         key: key,
@@ -355,17 +372,19 @@
             return '<div class="rh-day">' +
               '<div class="rh-head"><span>' + U.fmtDate(day.key, 'long') + '</span>' +
                 '<b>' + day.done + ' / ' + day.tasks.length + ' done</b></div>' +
-              '<div class="rh-tasks">' + day.tasks.map(function (task) {
-                return '<span class="rh-task ' + (task.done ? 'done' : '') + '">' +
-                  PH.icon(task.done ? 'check' : 'close', 'ico-sm') + U.escapeHTML(task.name) + '</span>';
+              '<div class="routine-list rh-list">' + day.tasks.map(function (task) {
+                return '<div class="routine-item' + (task.done ? ' done' : '') + '">' +
+                  '<span class="rcheck" aria-hidden="true">' + PH.icon('check', 'ico-sm') + '</span>' +
+                  '<span class="rlabel">' + U.escapeHTML(task.name) +
+                    (task.hours ? '<span class="rhours">' + U.hours(task.hours * 3600) + '</span>' : '') +
+                  '</span>' +
+                  (task.hobby ? '<span class="rsection">' + U.escapeHTML(task.hobby) + '</span>' : '') +
+                '</div>';
               }).join('') + '</div>' +
             '</div>';
           }).join('') + '</div>'
         : '<p class="modal-note">No routine history yet. Tick a routine and its past days appear here.</p>',
-      actions: [
-        { label: 'Close', kind: 'ghost' },
-        { label: 'Open calendar', kind: 'primary', onClick: function () { PH.go('calendar'); } },
-      ],
+      actions: [{ label: 'Close', kind: 'primary' }],
     });
   }
 
@@ -442,7 +461,10 @@
             '<span class="jtitle">“' + U.escapeHTML(entry.title || 'Journal') + '”</span>' +
             '<span class="jdate">' + U.fmtDate(entry.date, 'month-day-year') + '</span></button>';
         }).join('') + '</div>',
-        actions: [{ label: 'Close', kind: 'ghost' }],
+        actions: [
+          { label: 'Close', kind: 'ghost' },
+          { label: 'Routine history', kind: 'outline', onClick: openRoutineHistory },
+        ],
         onMount: function (modalEl) {
           modalEl.querySelectorAll('[data-open-journal]').forEach(function (btn) {
             btn.onclick = function () { openJournal(btn.dataset.openJournal); };
