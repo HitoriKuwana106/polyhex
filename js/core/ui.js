@@ -61,6 +61,9 @@
 
   function requestClose(entry) {
     if (!entry) return;
+    /* A dialog of filters or of read-only facts never asks to discard: nothing
+       in it is content the user can lose. */
+    if (entry.opts && entry.opts.trackChanges === false) { closeModal(entry); return; }
     if (!isDirty(entry)) { closeModal(entry); return; }
     Promise.resolve(confirm({
       title: 'Discard changes?',
@@ -151,6 +154,12 @@
     });
     if (opts.onMount) opts.onMount(modalEl, entry);
     entry.initial = fieldSnapshot(wrapper);
+    /* Some browsers fill a date or select field a moment after it is attached.
+       The clean snapshot is taken again once, so an untouched dialog stays clean. */
+    setTimeout(function () {
+      if (stack.indexOf(entry) === -1) return;
+      if (!isDirty(entry)) entry.initial = fieldSnapshot(wrapper);
+    }, 80);
     const focusTarget = modalEl.querySelector('[autofocus]') || modalEl.querySelector('input:not([type="hidden"]), textarea, select, button.primary, button');
     if (focusTarget) setTimeout(function () { try { focusTarget.focus(); } catch (e) {} }, 40);
     return { el: modalEl, close: function () { closeModal(entry); } };

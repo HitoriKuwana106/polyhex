@@ -173,6 +173,15 @@
     });
   }
 
+  /* The log opens on every entry there is, so its total matches the hobby
+     total on the same card. A fixed 30-day window used to hide older time. */
+  function firstDate() {
+    const list = entries();
+    let earliest = '';
+    list.forEach(function (entry) { if (!earliest || entry.date < earliest) earliest = entry.date; });
+    return earliest || U.addDays(U.todayKey(), -30);
+  }
+
   function totalSeconds(options) {
     return filterEntries(options).reduce(function (sum, entry) { return sum + entry.hours * 3600; }, 0);
   }
@@ -190,7 +199,7 @@
 
   /* ------------------------------- the log view ----------------------------- */
   function openLog(startSection) {
-    const filters = { section: startSection || 'all', sourceType: '', from: U.addDays(U.todayKey(), -30), to: U.todayKey() };
+    const filters = { section: startSection || 'all', sourceType: '', from: firstDate(), to: U.todayKey() };
     const modal = PH.ui.openModal({
       title: 'Activity log',
       subtitle: 'Every hour logged from routines, habits, skills, bucket list items and progress tasks.',
@@ -198,6 +207,9 @@
       body:
         '<div id="hours-log-filters"></div>' +
         '<div class="hours-log" id="hours-log"></div>',
+      /* The date pickers here are filters, not typed content: closing the log
+         must never ask to discard changes. */
+      trackChanges: false,
       actions: [{ label: 'Close', kind: 'ghost' }],
       onMount: function (el) { paint(el); },
     });
@@ -336,7 +348,7 @@
 
   PH.hours = {
     SOURCE_LABELS,
-    entries, filterEntries, totalSeconds, sectionSeconds, categorySeconds,
+    entries, filterEntries, totalSeconds, sectionSeconds, categorySeconds, firstDate,
     openLog, sweepTimers, heartbeat, startHeartbeat, stopTimer: stopAt,
   };
 })();

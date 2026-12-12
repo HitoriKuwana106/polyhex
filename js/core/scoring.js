@@ -201,9 +201,12 @@
     return state().challenges.filter(function (c) {
       if (c.status === 'failed' || c.status === 'archived') return false;
       const starts = U.dateKey(new Date(c.start));
-      const ends = U.dateKey(new Date(c.end));
+      /* A challenge that was closed early no longer schedules anything after
+         the day it ended, so its leftover days leave the calendar at once. */
+      const ends = c.status === 'completed' && c.endedAt
+        ? U.dateKey(new Date(c.endedAt))
+        : U.dateKey(new Date(c.end));
       if (date < starts || date > ends) return false;
-      if (c.status === 'completed') return true;
       return true;
     });
   }
@@ -424,6 +427,13 @@
     st.streak = st.streak || {};
     if (st.streak.notice && !st.streak.notice.dismissed) {
       if (noticeSeen(st.streak.notice.brokenOn)) { st.streak.notice = null; return null; }
+      /* The day a notice calls broken can become active later (a journal, a
+         tick or a restored day). The notice is then false, so it goes away. */
+      if (secured(st.streak.notice.brokenOn)) {
+        st.streak.notice = null;
+        PH.store.saveNow();
+        return null;
+      }
       return st.streak.notice;
     }
     if (st.streak.notice && st.streak.notice.dismissed) return null;

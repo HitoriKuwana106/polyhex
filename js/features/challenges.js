@@ -75,14 +75,15 @@
     return Math.max(1, Number(challenge.weeks) || 4) * 7;
   }
 
-  /* A challenge is editable while it is scheduled. Once it has started the plan
-     is locked; the tracker itself stays live. */
+  /* A challenge is editable until it is closed out. A running challenge still
+     lets the user fix a title, a date or a task; only history is read-only. */
   function statusOf(challenge) {
     if (challenge.status) return challenge.status;
     return new Date(challenge.start).getTime() > Date.now() ? 'scheduled' : 'active';
   }
   function editable(challenge) {
-    return !challenge || statusOf(challenge) === 'scheduled';
+    if (!challenge) return true;
+    return ['completed', 'failed', 'archived'].indexOf(statusOf(challenge)) === -1;
   }
   function startsInFuture(challenge) {
     return new Date(challenge.start).getTime() > Date.now();
@@ -533,47 +534,25 @@
     }
   }
 
-  /* A locked challenge shows what it is and how to move it forward. Its plan is
-     no longer editable, but pausing, archiving and deleting stay available —
-     they are how a mistaken challenge is closed, not edits to its content. */
-  function lockedBody(challenge) {
-    return '<div class="limit-note">' + PH.icon('lock') +
-        '<div><strong>This challenge has started, so its plan is locked.</strong><br>' +
-        'You can still record progress in the tracker, pause it, archive it or delete it. ' +
-        'Edit was available until ' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + '.</div></div>' +
-      '<div class="kv"><span>Title</span><b>' + U.escapeHTML(challenge.title) + '</b></div>' +
-      '<div class="kv"><span>Type</span><b>' + PH.store.TYPE_LABELS[challenge.type] + '</b></div>' +
-      '<div class="kv"><span>Term</span><b>' + (challenge.term === 'short' ? 'Short-term' : 'Long-term') + '</b></div>' +
-      '<div class="kv"><span>Dates</span><b>' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day-year') + '</b></div>' +
-      (showsWeeks(challenge) ? '<div class="kv"><span>Weeks</span><b>' + challenge.weeks + '</b></div>' : '') +
-      '<div class="kv"><span>Status</span><b>' + statusOf(challenge).replace(/^./, function (m) { return m.toUpperCase(); }) + '</b></div>';
-  }
-
   function openEditor(challenge) {
     if (!challenge) return openWizard();
     const editing = !!challenge;
-    const locked = !editable(challenge);
     let coverPosition = normalizeImagePosition(challenge.coverPosition);
     const modal = PH.ui.openModal({
-      title: locked ? 'Challenge locked' : 'Edit challenge',
-      subtitle: locked
-        ? 'It started already. Progress lives in the tracker.'
-        : 'Change the plan, pause it, or close it out below.',
+      title: 'Edit challenge',
+      subtitle: 'Change the plan, pause it, or close it out below.',
       size: 'wide',
-      body: locked ? lockedBody(challenge) : formHtml(challenge),
+      body: formHtml(challenge),
       dangerZone: editing
         ? '<button type="button" class="btn sm outline" id="ch-pause">' + (challenge.status === 'paused' ? 'Resume' : 'Pause') + '</button>' +
           '<button type="button" class="btn sm outline" id="ch-archive">Archive</button>' +
           '<button type="button" class="btn sm danger" id="ch-delete">Delete</button>'
         : '',
-      actions: locked
-        ? [{ label: 'Close', kind: 'ghost' }]
-        : [
-          { label: 'Cancel', kind: 'ghost' },
-          { label: editing ? 'Save changes' : 'Create challenge', kind: 'primary', keepOpen: true, onClick: function (el) { return submit(el); } },
-        ],
+      actions: [
+        { label: 'Cancel', kind: 'ghost' },
+        { label: editing ? 'Save changes' : 'Create challenge', kind: 'primary', keepOpen: true, onClick: function (el) { return submit(el); } },
+      ],
       onMount: function (el) {
-        if (locked) { bindLockedActions(el); return; }
         const start = el.querySelector('#ch-start');
         const end = el.querySelector('#ch-end');
         const duration = el.querySelector('#ch-duration');
@@ -631,6 +610,9 @@
             if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
             if (!(await PH.ui.confirm({ title: 'Delete this challenge?', message: 'Its tracker data is removed. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
             PH.state.challenges = PH.state.challenges.filter(function (c) { return c.id !== challenge.id; });
+            /* The day cache still holds this challenge's tasks and hours.
+               Recount it so the calendar and the graphs forget them now. */
+            if (PH.store.recountAll) PH.store.recountAll();
             PH.store.commit();
             modal.close();
             if (location.hash.indexOf('challenge/') !== -1) PH.go('challenges'); else PH.refresh();
@@ -639,35 +621,6 @@
         refreshLimit(el);
       },
     });
-
-    function bindLockedActions(el) {
-      const pause = el.querySelector('#ch-pause');
-      if (pause) pause.onclick = function () {
-        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
-        challenge.status = challenge.status === 'paused' ? 'active' : 'paused';
-        PH.store.commit();
-        modal.close();
-        PH.refresh();
-        PH.ui.toast(challenge.status === 'paused' ? 'Challenge paused — its slot is kept.' : 'Challenge resumed.', 'ok');
-      };
-      const archiveBtn = el.querySelector('#ch-archive');
-      if (archiveBtn) archiveBtn.onclick = async function () {
-        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
-        if (!(await PH.ui.confirm({ title: 'Archive this challenge?', message: 'It moves to Challenge history and frees its slot.', confirmLabel: 'Archive' }))) return;
-        endChallenge(challenge, 'archived', 'Archived by the user');
-        modal.close();
-        PH.refresh();
-      };
-      const del = el.querySelector('#ch-delete');
-      if (del) del.onclick = async function () {
-        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
-        if (!(await PH.ui.confirm({ title: 'Delete this challenge?', message: 'Its tracker data is removed. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
-        PH.state.challenges = PH.state.challenges.filter(function (c) { return c.id !== challenge.id; });
-        PH.store.commit();
-        modal.close();
-        if (location.hash.indexOf('challenge/') !== -1) PH.go('challenges'); else PH.refresh();
-      };
-    }
 
     function refreshLimit(el) {
       const term = (el.querySelector('input[name="ch-term"]:checked') || {}).value || 'short';
@@ -1163,9 +1116,7 @@
           ? '<span class="challenge-overdue">Overdue</span>'
           : '<span class="challenge-weeks">' + (left > 0 ? left + (left === 1 ? ' day left' : ' days left') : 'Last day') + '</span>') +
         '<div class="challenge-actions">' +
-          (editable(challenge)
-            ? '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Edit ' + title + '">' + PH.icon('pencil') + '</button>'
-            : '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Locked: ' + title + ' has started">' + PH.icon('lock') + '</button>') +
+          '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Edit ' + title + '">' + PH.icon('pencil') + '</button>' +
           (challenge.status === 'paused'
             ? '<button class="btn primary sm" data-resume-challenge="' + challenge.id + '">Resume</button>'
             : '') +
@@ -1509,18 +1460,16 @@
                 '<input type="checkbox" ' + (item.doneAt ? 'checked' : '') + ' tabindex="-1"><span class="box">' + PH.icon(ex ? 'minus' : 'check') + '</span></button>' +
               '<span class="btext">' + U.escapeHTML(item.text) +
                 (category ? '<span class="tiny muted"> · ' + U.escapeHTML(category.name) + '</span>' : '') +
-                (hours ? '<span class="btime"> · ' + U.hours(hours * 3600) + '</span>' : '') +
+                (hours ? '<span class="btime bhours"> · ' + U.hours(hours * 3600) + '</span>' : '') +
               '</span>' +
               (ex ? '<span class="ex-flag">Exempted</span>' : '') +
               (item.doneAt ? '<span class="btime">' + U.fmtDate(U.dateKey(new Date(item.doneAt)), 'month-day') + '</span>' : '') +
-              (!readOnly ? '<span class="reorder"><button data-bucket-move="' + index + ':-1" aria-label="Move up" style="transform:rotate(-90deg)">' + PH.icon('chevron-right', 'ico-sm') + '</button>' +
-                '<button data-bucket-move="' + index + ':1" aria-label="Move down" style="transform:rotate(90deg)">' + PH.icon('chevron-right', 'ico-sm') + '</button></span>' +
-                '<button class="link-btn" data-bucket-hours="' + item.id + '" aria-label="Add hours to ' + U.escapeHTML(item.text) + '">' + PH.icon('clock', 'ico-sm') + '</button>' +
-                '<button class="link-btn" data-bucket-del="' + item.id + '" aria-label="Delete item">' + PH.icon('close', 'ico-sm') + '</button>' : '') +
+              (!readOnly ? '<button class="link-btn" data-bucket-hours="' + item.id + '" aria-label="Add hours to ' + U.escapeHTML(item.text) + '">' + PH.icon('clock', 'ico-sm') + '</button>' +
+                '<button class="link-btn danger bucket-del" data-bucket-del="' + item.id + '" aria-label="Delete item">' + PH.icon('close', 'ico-sm') + '</button>' : '') +
             '</div>';
           }).join('') + '</div>'
         : PH.ui.empty('target', 'The list is empty', 'Add the first thing this challenge gets done.', !readOnly ? '<button class="btn sm primary mt-2" data-add-bucket>Add item</button>' : '')) +
-      (!readOnly ? '<p class="hint mt-2">Hold the grip to reorder. Hours on an item go to its hobby, not to a habit.</p>' : '') +
+      (!readOnly ? '<p class="bucket-note">Hold the grip to reorder. Hours on an item go to its hobby, not to a habit.</p>' : '') +
     '</section>';
   }
 
@@ -2072,6 +2021,7 @@
         if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
         if (!(await PH.ui.confirm({ title: 'Delete this challenge?', message: 'Its archive in Challenge History/ stays on disk. Delete it there too if you want it gone.', confirmLabel: 'Delete', danger: true }))) return;
         PH.state.challenges = PH.state.challenges.filter(function (c) { return c.id !== challenge.id; });
+        if (PH.store.recountAll) PH.store.recountAll();
         PH.store.commit();
         PH.go('history');
       };
@@ -2319,19 +2269,6 @@
         PH.refresh();
       });
     });
-    el.querySelectorAll('[data-bucket-move]').forEach(function (btn) {
-      btn.onclick = guard(function () {
-        const parts = btn.dataset.bucketMove.split(':').map(Number);
-        const index = parts[0], direction = parts[1];
-        const target = index + direction;
-        if (target < 0 || target >= challenge.bucket.length) return;
-        const moved = challenge.bucket.splice(index, 1)[0];
-        challenge.bucket.splice(target, 0, moved);
-        PH.store.commit();
-        PH.refresh();
-      });
-    });
-
     /* skills */
     el.querySelectorAll('[data-add-skill]').forEach(function (btn) {
       btn.onclick = guard(function () {

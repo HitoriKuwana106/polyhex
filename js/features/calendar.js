@@ -36,8 +36,12 @@
     let challengeDone = 0, challengeScheduled = 0, challengeActed = false;
     challenges.forEach(function (challenge) {
       const stats = PH.scoring.challengeStats(challenge, key);
-      challengeDone += stats.done || 0;
-      challengeScheduled += stats.scheduled || 0;
+      /* A skill challenge is measured in time, not task count, so it never
+         paints a “0/1800 tasks” line on the calendar. */
+      if (challenge.type !== 'skill') {
+        challengeDone += stats.done || 0;
+        challengeScheduled += stats.scheduled || 0;
+      }
       if (stats.acted) challengeActed = true;
     });
     const routineList = (PH.state.routines || []).filter(function (r) {

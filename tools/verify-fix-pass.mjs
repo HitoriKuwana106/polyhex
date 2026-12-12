@@ -238,22 +238,46 @@ await page.click('[data-resume-challenge="ch_split"]');
 await page.waitForTimeout(500);
 expect('Resume puts it back to active', await page.evaluate(() => PH.state.challenges.find((c) => c.id === 'ch_split').status), 'active');
 
-/* --------------------- 5. active challenge locks editing ------------------ */
-await page.evaluate(() => PH.go('challenge/ch_split'));
-await page.waitForTimeout(700);
-await page.click('[data-edit-challenge="ch_split"]').catch(async () => {
-  await page.evaluate(() => PH.pages.challenges.openEditor(PH.store.challengeById('ch_split')));
-});
+/* ------------------- 5. a running challenge stays editable ---------------- */
+async function challengeCardState() {
+  return page.evaluate(() => {
+    const card = Array.from(document.querySelectorAll('.challenge-card')).find((c) => /Split build/.test(c.textContent));
+    if (!card) return { found: false };
+    const buttons = Array.from(card.querySelectorAll('.challenge-actions button'));
+    return {
+      found: true,
+      count: buttons.length,
+      labels: buttons.map((b) => b.getAttribute('aria-label') || b.textContent.trim()),
+      icons: buttons.map((b) => b.querySelector('.ico') ? 'icon' : 'text'),
+      lock: /Locked/.test(card.textContent) || buttons.some((b) => /locked/i.test(b.getAttribute('aria-label') || '')),
+      edit: !!card.querySelector('[data-edit-challenge="ch_split"]'),
+    };
+  });
+}
+await go('challenges');
 await page.waitForTimeout(600);
-const locked = await page.evaluate(() => ({
+const cardNow = await challengeCardState();
+expect('a running card offers exactly two buttons', cardNow.count, 2);
+expect('the card keeps its edit button', cardNow.edit, true);
+expect('no lock button is left on the card', cardNow.lock, false);
+expect('the second button opens the challenge page', /Open/.test(cardNow.labels[1] || ''), true);
+
+await page.click('[data-edit-challenge="ch_split"]');
+await page.waitForTimeout(600);
+const activeEditor = await page.evaluate(() => ({
   text: document.querySelector('#modal-layer').textContent,
   form: !!document.querySelector('#ch-title'),
   pause: !!document.querySelector('#ch-pause'),
+  save: !!document.querySelector('#modal-layer [data-action="1"]'),
 }));
-expect('an active challenge shows the lock explanation', /plan is locked/i.test(locked.text), true);
-expect('its plan fields are gone', locked.form, false);
-expect('pausing is still possible', locked.pause, true);
+expect('a running challenge says edit, never locked', /Challenge locked/.test(activeEditor.text), false);
+expect('its plan fields are open', activeEditor.form, true);
+expect('saving stays possible', activeEditor.save, true);
+expect('pausing is still possible', activeEditor.pause, true);
 await page.click('#modal-layer .modal-close');
+await page.waitForTimeout(300);
+await page.click('#modal-layer button:has-text("Discard")').catch(() => {});
+await page.waitForTimeout(300);
 
 /* --------------------------- 6. weeks per challenge ----------------------- */
 await go('challenge/ch_split');
@@ -360,6 +384,29 @@ const filtered = await page.locator('#hours-log').innerText();
 expect('the source filter keeps bucket rows', /Run 10k/.test(filtered), true);
 expect('the source filter drops routine rows', /Read 10 pages/.test(filtered), false);
 await page.click('#modal-layer .modal-close');
+await page.waitForTimeout(350);
+expect('closing the log never asks to discard', await page.evaluate(() => !/Discard changes/.test(document.getElementById('modal-layer').textContent)), true);
+
+/* --------------------- 11b. the log total matches the hobby total --------- */
+const totals = await page.evaluate(() => {
+  const rows = PH.hours.entries();
+  const allTime = rows.reduce((sum, e) => sum + e.hours * 3600, 0);
+  const hobbyTotal = PH.state.categories.reduce((sum, c) => sum + PH.scoring.categoryTime(c.id), 0);
+  return { allTime: Math.round(allTime), hobbyTotal: Math.round(hobbyTotal), diff: Math.abs(allTime - hobbyTotal) };
+});
+expect('the log all-time total equals the hobby total', totals.diff <= 2, true);
+
+const bucketRow = await page.evaluate(() => {
+  PH.go('challenge/ch_bucket');
+  return new Promise((resolve) => setTimeout(() => resolve({
+    arrows: document.querySelectorAll('[data-bucket-move]').length,
+    note: !!document.querySelector('.bucket-note'),
+    hours: !!document.querySelector('.bucket-item .bhours'),
+  }), 500));
+});
+expect('the bucket row has no arrow buttons', bucketRow.arrows, 0);
+expect('the bucket hint is its own small note', bucketRow.note, true);
+expect('an item shows its hours in the larger style', bucketRow.hours, true);
 
 /* --------------------- 12. Analysis survives every type ------------------- */
 for (const [id, type] of [['ch_bucket', 'bucket'], ['ch_skill', 'skill'], ['ch_progress', 'progress']]) {
@@ -402,9 +449,23 @@ const seen = await page.evaluate(() => {
 });
 expect('the break date is remembered', seen.seen >= 1, true);
 
+/* A day can become active after a notice was written. The notice must go then. */
+const staleNotice = await page.evaluate((today) => {
+  PH.state.journals = [{ date: today, title: 'Today', moods: [], body: '' }];
+  PH.state.streak.notice = { brokenOn: today, prior: 12, deadline: null, tasks: [], done: [], dismissed: false };
+  PH.store.commit();
+  PH.scoring.refreshStreakNotice();
+  const after = PH.state.streak.notice;
+  PH.state.journals = [];
+  PH.store.commit();
+  return { cleared: !after };
+}, today);
+expect('a notice clears when its day is active again', staleNotice.cleared, true);
+
 /* ---------------------------- 14. journals and the streak ----------------- */
 const journalStreak = await page.evaluate((yesterday) => {
   PH.state.challenges = [];
+  PH.state.categories = [];
   PH.state.routines = [];
   PH.state.routineDone = {};
   PH.state.activity = {};
@@ -425,6 +486,28 @@ const journalStreak = await page.evaluate((yesterday) => {
 expect('a journal entry counts for its day', journalStreak.withJournal.today, true);
 expect('it keeps the streak alive', journalStreak.withJournal.streak, 2);
 expect('deleting it drops that day from the streak', journalStreak.without.streak, 1);
+
+/* A challenge closed early leaves no tasks behind on the calendar. */
+const closedEarly = await page.evaluate((today) => {
+  PH.state.challenges = [{
+    id: 'ch_closed', title: 'Closed early', description: '', type: 'habit', term: 'short',
+    weeks: 4, durationDays: 28, splitWeeks: false,
+    start: PH.util.addDays(today, -3) + 'T08:00:00',
+    end: PH.util.addDays(today, 20) + 'T23:59:00',
+    endedAt: PH.util.addDays(today, -1) + 'T12:00:00',
+    status: 'completed', weekPlans: { 1: [{ id: 'h_x', name: 'Old task', hours: 1, section: 'mind' }] },
+    checks: {},
+  }];
+  PH.store.commit();
+  return {
+    ran: PH.scoring.includedChallenges(PH.util.addDays(today, -2)).length,
+    afterEnd: PH.scoring.includedChallenges(today).length,
+    later: PH.scoring.includedChallenges(PH.util.addDays(today, 3)).length,
+  };
+}, today);
+expect('a closed challenge still covers the days it ran', closedEarly.ran, 1);
+expect('nothing is scheduled on the day it closed', closedEarly.afterEnd, 0);
+expect('it schedules nothing after it ended', closedEarly.later, 0);
 expect('with no journals left the streak is zero', journalStreak.none.streak, 0);
 
 /* -------------------------- 15. 3D exit stays visible --------------------- */
