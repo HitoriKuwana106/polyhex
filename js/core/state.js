@@ -45,7 +45,9 @@
       goals: { mind: [], body: [], soul: [] },
       descriptions: { mind: '', body: '', soul: '' },
       analysis: { tab: 'soul', habitChart: 'bar' },
-      streak: { notice: null },
+      /* noticesSeen keeps the date a break notice was answered, so it can never
+         be shown again for that same break. */
+      streak: { notice: null, noticesSeen: [] },
       activity: {},
       createdAt: new Date().toISOString(),
       alertsRead: [],

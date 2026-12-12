@@ -47,8 +47,44 @@
   function state() { return PH.state; }
 
   /* ------------------------------- challenge data --------------------------- */
+  /* A challenge either separates its content into weeks or keeps one task list
+     for the whole run. Old records have no flag: they stay split when more than
+     one week carries tasks, which is how they behaved before the toggle. */
+  function splitWeeks(challenge) {
+    if (!challenge) return false;
+    if (challenge.splitWeeks !== undefined) return !!challenge.splitWeeks;
+    const plans = challenge.weekPlans || {};
+    const used = Object.keys(plans).filter(function (week) { return (plans[week] || []).length > 0; });
+    return used.length > 1;
+  }
+
   function planForWeek(challenge, weekNo) {
+    if (!challenge) return [];
+    if (!splitWeeks(challenge)) return (challenge.weekPlans && challenge.weekPlans[1]) || [];
     return (challenge.weekPlans && challenge.weekPlans[weekNo]) || [];
+  }
+
+  /* A split challenge tracks one column per weekday in each week. A challenge
+     with one task list tracks each real date instead, so a Monday in week 2 is
+     not the same tick as the Monday in week 1. */
+  function habitKey(challenge, week, habitId, date) {
+    if (!splitWeeks(challenge)) return '1:' + habitId + ':' + date;
+    return week + ':' + habitId + ':' + U.parseKey(date).getDay();
+  }
+
+  function habitTicked(challenge, week, habitId, date) {
+    const checks = challenge.checks || {};
+    if (checks[habitKey(challenge, week, habitId, date)]) return true;
+    if (splitWeeks(challenge)) return false;
+    /* Keys written before the toggle existed. */
+    return !!checks[week + ':' + habitId + ':' + U.parseKey(date).getDay()];
+  }
+
+  function habitExempt(challenge, week, habitId, date) {
+    const map = challenge.exempted || {};
+    if (map[habitKey(challenge, week, habitId, date)]) return true;
+    if (splitWeeks(challenge)) return false;
+    return !!map[week + ':' + habitId + ':' + U.parseKey(date).getDay()];
   }
 
   function mondayOf(key) {
@@ -105,7 +141,7 @@
     const plan = planForWeek(challenge, week);
     let count = 0;
     if (challenge.type === 'habit') {
-      count = plan.filter(function (h) { return !!map[week + ':' + h.id + ':' + dow]; }).length;
+      count = plan.filter(function (h) { return habitExempt(challenge, week, h.id, date); }).length;
     } else if (challenge.type === 'bucket') {
       count = (challenge.bucket || []).filter(function (item) { return !!map[item.id + ':' + date]; }).length;
     } else if (challenge.type === 'skill') {
@@ -126,7 +162,7 @@
     if (challenge.type === 'habit') {
       const plan = planForWeek(challenge, week);
       result.scheduled = plan.length;
-      result.done = plan.filter(function (h) { return !!(challenge.checks && challenge.checks[week + ':' + h.id + ':' + dow]); }).length;
+      result.done = plan.filter(function (h) { return habitTicked(challenge, week, h.id, date); }).length;
       result.acted = result.done > 0 || result.exemptCount > 0;
     } else if (challenge.type === 'bucket') {
       const items = challenge.bucket || [];
@@ -245,12 +281,12 @@
           planForWeek(challenge, week).forEach(function (habit) {
             if ((habit.section || challenge.section || 'mind') !== section) return;
             scheduled += 1;
-            if (challenge.checks && challenge.checks[week + ':' + habit.id + ':' + dow]) done += 1;
+            if (habitTicked(challenge, week, habit.id, date)) done += 1;
           });
         } else if (challenge.type === 'bucket' || challenge.type === 'progress') {
           const items = challenge.type === 'bucket' ? (challenge.bucket || []) : (challenge.progress || []);
           items.forEach(function (item) {
-            const cat = state().categoryById(item.categoryId);
+            const cat = PH.store.categoryById(item.categoryId);
             if ((cat && cat.section) !== section && (challenge.section || 'mind') !== section) return;
             scheduled += 1;
             if (challenge.type === 'bucket') {
@@ -295,7 +331,9 @@
     const dateValue = date || U.todayKey();
     const tasks = tasksFractionForDate(dateValue);
     const journaled = !!((state().journals || []).find(function (j) { return j.date === dateValue; })) || notesChangedOn(dateValue);
-    const secured = tasks.fraction > 0 || !!((state().activity[dateValue] || {}).restored);
+    /* A journal entry is activity for that day, so it secures the day and keeps
+       the streak alive on its own. Removing it takes the day back. */
+    const secured = tasks.fraction > 0 || journaled || !!((state().activity[dateValue] || {}).restored);
     /* Half credit already lives in tasks.fraction; adding a flat bonus here
        would count an exemption twice. */
     const consistency = Math.round(Math.min(100, 70 * tasks.fraction + (journaled ? 20 : 0) + (secured ? 10 : 0)) * 10) / 10;
@@ -365,9 +403,30 @@
     return map;
   }
 
+  /* A break has a date, and the notice is remembered against that date. Once the
+     user has answered it, no reload, other device or restored backup can bring
+     it back for the same break. */
+  function noticeSeen(brokenOn) {
+    const st = state();
+    st.streak = st.streak || {};
+    st.streak.noticesSeen = st.streak.noticesSeen || [];
+    return st.streak.noticesSeen.indexOf(brokenOn) !== -1;
+  }
+
+  function markNoticeSeen(brokenOn) {
+    if (!brokenOn) return;
+    state().streak.noticesSeen = state().streak.noticesSeen || [];
+    if (state().streak.noticesSeen.indexOf(brokenOn) === -1) state().streak.noticesSeen.push(brokenOn);
+  }
+
   function refreshStreakNotice() {
     const st = state();
-    if (st.streak.notice && !st.streak.notice.dismissed) return st.streak.notice;
+    st.streak = st.streak || {};
+    if (st.streak.notice && !st.streak.notice.dismissed) {
+      if (noticeSeen(st.streak.notice.brokenOn)) { st.streak.notice = null; return null; }
+      return st.streak.notice;
+    }
+    if (st.streak.notice && st.streak.notice.dismissed) return null;
     const today = U.todayKey();
     if (secured(today) || secured(U.addDays(today, -1))) return null;
     let cursor = U.addDays(today, -1);
@@ -380,6 +439,7 @@
     const prior = streakEndingAt(found).count;
     if (!prior) return null;
     const brokenOn = U.addDays(found, 1);
+    if (noticeSeen(brokenOn)) return null;
     st.streak.notice = { brokenOn: brokenOn, prior: prior, deadline: null, tasks: [], done: [], dismissed: false };
     PH.store.saveNow();
     return st.streak.notice;
@@ -417,6 +477,7 @@
     if (complete) {
       PH.store.dayActivity(notice.brokenOn).restored = true;
       notice.dismissed = true;
+      markNoticeSeen(notice.brokenOn);
       PH.store.addInteraction(3);
     } else {
       PH.store.commit();
@@ -428,6 +489,7 @@
     const notice = state().streak.notice;
     if (!notice) return;
     notice.dismissed = true;
+    markNoticeSeen(notice.brokenOn);
     PH.store.commit();
   }
 
@@ -649,12 +711,18 @@
     return rows;
   }
 
-  /* Hours come from what was actually ticked: each check is worth the habit's hours. */
+  /* Hours come from what was actually ticked: each check is worth the habit's
+     hours. Reading the week's own dates keeps an unsplit challenge (one key per
+     real date) from counting the same tick in every week. */
   function habitTime(challenge, week, habit) {
-    const done = Object.keys(challenge.checks || {}).filter(function (key) {
-      const parts = key.split(':');
-      return parts[0] === String(week) && parts[1] === habit.id && challenge.checks[key];
-    }).length;
+    if (!challenge || !habit) return 0;
+    const start = U.dateKey(new Date(challenge.start));
+    const span = Math.max(1, U.daysBetween(start, U.dateKey(new Date(challenge.end))) + 1);
+    const count = Math.min(7, Math.max(1, span - (Number(week) - 1) * 7));
+    let done = 0;
+    for (let i = 0; i < count; i++) {
+      if (habitTicked(challenge, Number(week), habit.id, U.addDays(start, (Number(week) - 1) * 7 + i))) done += 1;
+    }
     return done * (habit.hours || 1) * 3600;
   }
 
@@ -699,12 +767,16 @@
       if (routine.categoryId !== categoryId) return;
       seconds += routineSeconds(routine);
     });
+    /* Bucket list and progress checklist hours belong to their hobby too, but
+       they are not habits and never join a habit list. */
+    if (PH.hours) seconds += PH.hours.categorySeconds(categoryId);
     return Math.max(0, seconds);
   }
 
   PH.scoring = {
     BANDS, MESSAGES,
     planForWeek, weekForDate, mondayOf, activeOn, includedChallenges, skillSecondsOn, challengeStats, exemptMap, exemptCountOn,
+    splitWeeks, habitKey, habitTicked, habitExempt,
     tasksFractionForDate, sectionTasksFraction, tasksDoneOn, tasksScheduledOn, dayStats, cacheDay, secured,
     streakEndingAt, currentStreak, milestonesFor, streakDaysMap,
     refreshStreakNotice, startRestore, tickRestoreTask, dismissStreakNotice,

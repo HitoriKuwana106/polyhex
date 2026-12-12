@@ -53,7 +53,8 @@ await page.evaluate(() => {
     weeks: 4, durationDays: 28, start: start.toISOString(), end: end.toISOString(),
     categoryId: null, section: 'mind', coverId: null, status: 'active', createdAt: new Date().toISOString(),
     weekPlans: { 1: [{ id: 'h_read', name: 'Read pages', hours: 0.5, categoryId: 'cat_read', section: 'mind' }] },
-    checks: { '1:h_read': true },
+    /* One tick on today. A challenge with one task list keys its ticks by date. */
+    checks: { ['1:h_read:' + PH.util.todayKey()]: new Date().toISOString() },
   });
   PH.state.routines.push({
     id: 'r_piano', name: 'Scales', section: 'mind', categoryId: 'cat_piano',

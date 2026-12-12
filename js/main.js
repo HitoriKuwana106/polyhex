@@ -624,6 +624,9 @@
     renderProfileChip();
     PH.scoring.refreshStreakNotice();
     PH.pages.challenges.reconcile();
+    /* A timer left running when the app closed is saved up to its last
+       heartbeat, never for the time it was not running. */
+    if (PH.hours) { PH.hours.sweepTimers(); PH.hours.startHeartbeat(); }
     if (PH.data && PH.data.start) {
       try { await PH.data.start(); } catch (e) { console.error('Data files could not be started', e); }
     }

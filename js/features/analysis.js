@@ -434,7 +434,8 @@
         '</div></div>' +
       '<div class="cat-stats">' +
         '<div class="cat-stat"><span>Total hobbies</span><b>' + categories.length + '</b></div>' +
-        '<div class="cat-stat"><span>Total time spent</span><b>' + U.hours(totalTime) + '</b></div>' +
+        '<button type="button" class="cat-stat pressable" data-hours-log="' + section + '" aria-label="Open the activity log for ' + sectionLabel(section) + '">' +
+          '<span>Total time spent</span><b>' + U.hours(totalTime) + '<span class="hl-chev">' + PH.icon('chevron-right', 'ico-sm') + '</span></b></button>' +
       '</div>' +
       (categories.length
         ? '<div class="cat-blocks">' + categories.map(function (category) {
@@ -632,8 +633,9 @@
             : '<p class="tiny muted mt-3">No hobbies in this section yet. Add one in the 2D view and its hours appear here.</p>') +
         '</div>' +
         '<div class="zp-foot">' +
-          '<button class="btn outline sm" data-back-body>Back to body</button>' +
+          '<button class="btn outline sm" data-zone-log>Activity log</button>' +
           '<button class="btn ghost sm" data-zone-2d>Open in 2D</button>' +
+          '<button class="btn ghost sm" data-back-body>Back to body</button>' +
         '</div>' +
       '</div>';
     sceneContainer.appendChild(panel);
@@ -641,6 +643,9 @@
     const expand = function () { panel.classList.remove('collapsed'); };
     panel.querySelector('[data-collapse]').onclick = collapse;
     panel.querySelector('[data-expand]').onclick = expand;
+    panel.querySelector('[data-zone-log]').onclick = function () {
+      if (PH.hours) PH.hours.openLog(section);
+    };
     panel.querySelector('[data-back-body]').onclick = function () {
       collapse();
       if (hologram && hologram.reset) hologram.reset();
@@ -692,9 +697,34 @@
   }
 
   /* -------------------------------- 2D render ------------------------------ */
+  /* One broken card must never blank the page. Each card is built on its own and
+     a failure becomes a small note in its place. */
+  function safeCard(name, build) {
+    try {
+      return build() || '';
+    } catch (error) {
+      console.error('[polyhex] card failed: ' + name, error);
+      return '<section class="an-card card" data-card="' + name + '">' +
+        '<div class="card-head"><span class="card-icon">' + PH.icon('warning') + '</span><span class="card-title">' + name + '</span></div>' +
+        '<p class="tiny muted mt-2">This card could not be drawn. The rest of Analysis still works.</p></section>';
+    }
+  }
+
+  function cardColumns(section) {
+    return [
+      [safeCard('description', function () { return descriptionCard(section); }),
+        safeCard('challenge', function () { return challengeCard(section); }),
+        safeCard('habits', function () { return hobbyNamesCard(section); })],
+      [safeCard('habit hours', function () { return habitsCard(section); }),
+        safeCard('goals', function () { return goalsCard(section); })],
+      [safeCard('consistency', function () { return consistencyCard(section); }),
+        safeCard('hobbies', function () { return categoriesCard(section); })],
+    ];
+  }
+
   function render2d(el, headHtml) {
     const section = tab();
-    const cols = [[descriptionCard(section), challengeCard(section), hobbyNamesCard(section)], [habitsCard(section), goalsCard(section)], [consistencyCard(section), categoriesCard(section)]];
+    const cols = cardColumns(section);
     el.innerHTML = headHtml +
       '<div class="an-grid">' + cols.map(function (col) {
         return '<div class="an-col">' + col.join('') + '</div>';
@@ -767,13 +797,16 @@
     el.querySelectorAll('[data-add-habit]').forEach(function (btn) {
       btn.onclick = function () { addHabitToHobby(btn.dataset.addHabit); };
     });
+    el.querySelectorAll('[data-hours-log]').forEach(function (btn) {
+      btn.onclick = function () { if (PH.hours) PH.hours.openLog(btn.dataset.hoursLog); };
+    });
   }
 
   function render2dOnly(el) {
     const section = tab();
     const grid = el.querySelector('.an-grid');
     if (!grid) return;
-    const cols = [[descriptionCard(section), challengeCard(section), hobbyNamesCard(section)], [habitsCard(section), goalsCard(section)], [consistencyCard(section), categoriesCard(section)]];
+    const cols = cardColumns(section);
     grid.innerHTML = cols.map(function (col) { return '<div class="an-col">' + col.join('') + '</div>'; }).join('');
     bindCommon(el);
   }

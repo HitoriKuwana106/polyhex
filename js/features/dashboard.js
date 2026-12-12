@@ -537,9 +537,8 @@
       PH.state.challenges.forEach(function (challenge) {
         if (challenge.type !== 'habit') return;
         const weekNo = PH.scoring.weekForDate(challenge, key);
-        const dow = U.parseKey(key).getDay();
         PH.scoring.planForWeek(challenge, weekNo).forEach(function (habit) {
-          if (!(challenge.checks || {})[weekNo + ':' + habit.id + ':' + dow]) return;
+          if (!PH.scoring.habitTicked(challenge, weekNo, habit.id, key)) return;
           const row = counts.get(habit.name) || { name: habit.name, count: 0 };
           row.count += 1;
           counts.set(habit.name, row);

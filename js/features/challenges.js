@@ -71,8 +71,26 @@
 
   function durationDays(challenge) {
     const stored = Number(challenge.durationDays);
-    if (Number.isInteger(stored) && stored >= MIN_DURATION_DAYS && stored <= MAX_DURATION_DAYS) return stored; 
+    if (Number.isInteger(stored) && stored >= MIN_DURATION_DAYS && stored <= LONG_MAX_DURATION_DAYS) return stored;
     return Math.max(1, Number(challenge.weeks) || 4) * 7;
+  }
+
+  /* A challenge is editable while it is scheduled. Once it has started the plan
+     is locked; the tracker itself stays live. */
+  function statusOf(challenge) {
+    if (challenge.status) return challenge.status;
+    return new Date(challenge.start).getTime() > Date.now() ? 'scheduled' : 'active';
+  }
+  function editable(challenge) {
+    return !challenge || statusOf(challenge) === 'scheduled';
+  }
+  function startsInFuture(challenge) {
+    return new Date(challenge.start).getTime() > Date.now();
+  }
+
+  /* The week picker appears only when the challenge is split into weeks. */
+  function showsWeeks(challenge) {
+    return PH.scoring.splitWeeks(challenge) && Number(challenge.weeks) > 1;
   }
 
   function weeksForDuration(days) { return Math.ceil(days / 7); }
@@ -122,9 +140,10 @@
 
   function caption(challenge) {
     if (challenge.status === 'overdue') return 'Deadline passed — close it as complete or failed';
-    const week = currentWeek(challenge);
     const left = daysLeft(challenge);
-    return 'Week ' + week + ' of ' + challenge.weeks + ' · ' + (left > 0 ? left + (left === 1 ? ' day left' : ' days left') : 'last day');
+    const tail = left > 0 ? left + (left === 1 ? ' day left' : ' days left') : 'last day';
+    if (!showsWeeks(challenge)) return tail;
+    return 'Week ' + currentWeek(challenge) + ' of ' + challenge.weeks + ' · ' + tail;
   }
 
   function activeForSlots() {
@@ -157,6 +176,15 @@
   function reconcile() {
     let changed = false;
     PH.state.challenges.forEach(function (challenge) {
+      /* A scheduled challenge becomes active on its start day. */
+      if (challenge.status === 'scheduled') {
+        if (new Date(challenge.start).getTime() <= Date.now()) {
+          challenge.status = 'active';
+          changed = true;
+        }
+        return;
+      }
+      /* A paused challenge is never failed or made overdue while it is paused. */
       if (challenge.status !== 'active') return;
       if (new Date(challenge.end).getTime() > Date.now()) return;
       if (hasAnyCheck(challenge)) {
@@ -280,6 +308,8 @@
     const cover = PH.media.src(c.coverId);
     const coverPosition = normalizeImagePosition(c.coverPosition);
     const categories = PH.state.categories;
+    const split = c.splitWeeks === undefined ? (editing ? PH.scoring.splitWeeks(c) : true) : !!c.splitWeeks;
+    const lockedEdit = editing && !editable(c);
     return '' +
       '<div id="ch-form">' +
       '<div class="form-grid">' +
@@ -292,15 +322,15 @@
       '</div>' +
       '<div class="field"><label for="ch-desc">Description</label><textarea class="textarea" id="ch-desc" style="min-height:74px" maxlength="500" placeholder="The objective. One or two lines.">' + U.escapeHTML(c.description || '') + '</textarea></div>' +
       '<div class="form-grid">' +
-        '<div class="field"><label>Type <span class="tiny muted">· locked after start</span></label><div class="radio-row" style="grid-template-columns:1fr">' +
+                '<div class="field"><label>Type <span class="tiny muted">· editable before the start</span></label><div class="radio-row" style="grid-template-columns:1fr">' +
           TYPES.map(function (type) {
-            return '<label class="radio-card locked"><input type="radio" name="ch-type" value="' + type.id + '"' + (c.type === type.id ? ' checked' : '') + ' disabled><span><strong>' + type.label + '</strong><br><span class="tiny muted">' + type.hint + '</span></span></label>';
+            return '<label class="radio-card"><input type="radio" name="ch-type" value="' + type.id + '"' + (c.type === type.id ? ' checked' : '') + '><span><strong>' + type.label + '</strong><br><span class="tiny muted">' + type.hint + '</span></span></label>';
           }).join('') +
         '</div></div>' +
         '<div>' +
-          '<div class="field"><label>Term <span class="tiny muted">· locked after start</span></label><div class="radio-row">' +
-            '<label class="radio-card locked"><input type="radio" name="ch-term" value="short"' + (c.term === 'short' ? ' checked' : '') + ' disabled>Short-term</label>' +
-            '<label class="radio-card locked"><input type="radio" name="ch-term" value="long"' + (c.term === 'long' ? ' checked' : '') + ' disabled>Long-term</label>' +
+          '<div class="field"><label>Term <span class="tiny muted">· editable before the start</span></label><div class="radio-row">' +
+            '<label class="radio-card"><input type="radio" name="ch-term" value="short"' + (c.term === 'short' ? ' checked' : '') + '>Short-term</label>' +
+            '<label class="radio-card"><input type="radio" name="ch-term" value="long"' + (c.term === 'long' ? ' checked' : '') + '>Long-term</label>' +
           '</div></div>' +
           '<div class="form-grid">' +
             '<div class="field"><label for="ch-duration">Duration</label><div class="select-wrap"><select class="select" id="ch-duration">' +
@@ -312,6 +342,11 @@
             '</select></div><input class="input mt-2" type="number" id="ch-custom-days" min="7" max="' + maxDurationFor(c.term) + '" step="1" value="' + (customDuration ? selectedDays : 30) + '"' + (customDuration ? '' : ' hidden') + ' aria-label="Custom duration in days"><span class="hint">Choose 7 to ' + maxDurationFor(c.term) + ' days' + (c.term === 'long' ? ' — up to six years' : '') + '. Weeks are counted in groups of seven.</span></div>' +
           '</div>' +
         '</div>' +
+      '</div>' +
+      '<div class="field"' + (weeksForDuration(selectedDays) < 2 ? ' hidden' : '') + ' id="ch-split-field">' +
+        '<label class="check-row"><input type="checkbox" id="ch-split"' + (split ? ' checked' : '') + '>' +
+          '<span>Separate challenge to weeks</span></label>' +
+        '<span class="hint">On: each week has its own tasks. Off: one task list runs for the whole challenge.</span>' +
       '</div>' +
       '<div class="form-grid">' +
         '<div class="field"><label for="ch-start">Starts</label><input class="input" type="datetime-local" id="ch-start" value="' + startValue + '"></div>' +
@@ -325,7 +360,7 @@
   /* ------------------------------- the wizard ------------------------------- */
   function openWizard() {
     let step = 1;
-    const draft = { title: '', description: '', coverId: null, coverPosition: { x: 50, y: 50 }, type: '', term: '', durationDays: 14, customDuration: false, start: new Date() };
+    const draft = { title: '', description: '', coverId: null, coverPosition: { x: 50, y: 50 }, type: '', term: '', durationDays: 14, customDuration: false, splitWeeks: true, start: new Date() };
     const modal = PH.ui.openModal({
       title: 'Start a challenge',
       subtitle: 'Three steps: basics, type, schedule. Nothing is saved until you press Start challenge.',
@@ -386,6 +421,10 @@
           '</div>' +
           (draft.customDuration ? '<div class="field mt-2"><label for="wz-duration-days">Challenge days</label><input class="input" type="number" id="wz-duration-days" min="7" max="' + maxDurationFor(draft.term) + '" step="1" value="' + draft.durationDays + '"><span class="hint">Choose 7 to ' + maxDurationFor(draft.term) + ' days' + (draft.term === 'long' ? ' — up to six years.' : '.') + '</span></div>' : '') +
           '</div>' +
+          (weeksForDuration(draft.durationDays) > 1
+            ? '<div class="field"><label class="check-row"><input type="checkbox" id="wz-split"' + (draft.splitWeeks !== false ? ' checked' : '') + '><span>Separate challenge to weeks</span></label>' +
+              '<span class="hint">On: each week has its own tasks, and a week selector appears. Off: one task list runs for the whole challenge.</span></div>'
+            : '') +
           '<div class="form-grid"><div class="field"><label for="wz-start">Starts</label><input class="input" type="datetime-local" id="wz-start" value="' + toLocalInput(draft.start) + '"></div>' +
           '<div class="field"><label>Ends</label><div class="chip end-chip">' + U.fmtDate(U.dateKey(endValue()), 'long') + '</div><span class="hint">' + draft.durationDays + ' days across ' + weeksForDuration(draft.durationDays) + ' week' + (weeksForDuration(draft.durationDays) === 1 ? '' : 's') + '.</span></div></div>' +
           (draft.term ? limitNote(draft.term) : '');
@@ -433,6 +472,8 @@
         draft.durationDays = Number(durationInput.value);
         if (Number.isInteger(draft.durationDays) && draft.durationDays >= MIN_DURATION_DAYS && draft.durationDays <= maxDurationFor(draft.term)) paint(el);
       };
+      const splitInput = body.querySelector('#wz-split');
+      if (splitInput) splitInput.onchange = function () { draft.splitWeeks = splitInput.checked; };
       const startInput = body.querySelector('#wz-start');
       if (startInput) startInput.onchange = function () {
         const value = new Date(startInput.value);
@@ -463,13 +504,14 @@
           term: draft.term,
           weeks: weeksForDuration(draft.durationDays),
           durationDays: draft.durationDays,
+          splitWeeks: draft.splitWeeks !== false,
           start: draft.start.toISOString(),
           end: endValue().toISOString(),
           categoryId: null,
           section: null,
           coverId: draft.coverId,
           coverPosition: draft.coverPosition,
-          status: 'active',
+          status: draft.start.getTime() > Date.now() ? 'scheduled' : 'active',
           createdAt: new Date().toISOString(),
           rules: [],
           days: {},
@@ -491,34 +533,59 @@
     }
   }
 
+  /* A locked challenge shows what it is and how to move it forward. Its plan is
+     no longer editable, but pausing, archiving and deleting stay available —
+     they are how a mistaken challenge is closed, not edits to its content. */
+  function lockedBody(challenge) {
+    return '<div class="limit-note">' + PH.icon('lock') +
+        '<div><strong>This challenge has started, so its plan is locked.</strong><br>' +
+        'You can still record progress in the tracker, pause it, archive it or delete it. ' +
+        'Edit was available until ' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + '.</div></div>' +
+      '<div class="kv"><span>Title</span><b>' + U.escapeHTML(challenge.title) + '</b></div>' +
+      '<div class="kv"><span>Type</span><b>' + PH.store.TYPE_LABELS[challenge.type] + '</b></div>' +
+      '<div class="kv"><span>Term</span><b>' + (challenge.term === 'short' ? 'Short-term' : 'Long-term') + '</b></div>' +
+      '<div class="kv"><span>Dates</span><b>' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day-year') + '</b></div>' +
+      (showsWeeks(challenge) ? '<div class="kv"><span>Weeks</span><b>' + challenge.weeks + '</b></div>' : '') +
+      '<div class="kv"><span>Status</span><b>' + statusOf(challenge).replace(/^./, function (m) { return m.toUpperCase(); }) + '</b></div>';
+  }
+
   function openEditor(challenge) {
     if (!challenge) return openWizard();
     const editing = !!challenge;
+    const locked = !editable(challenge);
     let coverPosition = normalizeImagePosition(challenge.coverPosition);
     const modal = PH.ui.openModal({
-      title: editing ? 'Edit challenge' : 'Start a challenge',
-      subtitle: editing ? 'Change the plan, pause it, or close it out below.' : 'Choose 7 to 120 days. One short-term and two long-term at most.',
+      title: locked ? 'Challenge locked' : 'Edit challenge',
+      subtitle: locked
+        ? 'It started already. Progress lives in the tracker.'
+        : 'Change the plan, pause it, or close it out below.',
       size: 'wide',
-      body: formHtml(challenge),
+      body: locked ? lockedBody(challenge) : formHtml(challenge),
       dangerZone: editing
         ? '<button type="button" class="btn sm outline" id="ch-pause">' + (challenge.status === 'paused' ? 'Resume' : 'Pause') + '</button>' +
           '<button type="button" class="btn sm outline" id="ch-archive">Archive</button>' +
           '<button type="button" class="btn sm danger" id="ch-delete">Delete</button>'
         : '',
-      actions: [
-        { label: 'Cancel', kind: 'ghost' },
-        { label: editing ? 'Save changes' : 'Create challenge', kind: 'primary', keepOpen: true, onClick: function (el) { return submit(el); } },
-      ],
+      actions: locked
+        ? [{ label: 'Close', kind: 'ghost' }]
+        : [
+          { label: 'Cancel', kind: 'ghost' },
+          { label: editing ? 'Save changes' : 'Create challenge', kind: 'primary', keepOpen: true, onClick: function (el) { return submit(el); } },
+        ],
       onMount: function (el) {
+        if (locked) { bindLockedActions(el); return; }
         const start = el.querySelector('#ch-start');
         const end = el.querySelector('#ch-end');
         const duration = el.querySelector('#ch-duration');
         const customDays = el.querySelector('#ch-custom-days');
         const selectedDuration = function () { return duration.value === 'custom' ? Number(customDays.value) : Number(duration.value); };
+        const splitField = el.querySelector('#ch-split-field');
         const recompute = function () {
           const value = new Date(start.value);
           const days = selectedDuration();
           customDays.hidden = duration.value !== 'custom';
+          /* A one-week challenge has nothing to separate, so the toggle is hidden. */
+          if (splitField) splitField.hidden = !(Number.isInteger(days) && weeksForDuration(days) > 1);
           if (isNaN(value) || !Number.isInteger(days) || days < MIN_DURATION_DAYS || days > maxDurationFor(c.term)) return;
           end.value = toLocalInput(endForDuration(value, days));
         };
@@ -573,6 +640,35 @@
       },
     });
 
+    function bindLockedActions(el) {
+      const pause = el.querySelector('#ch-pause');
+      if (pause) pause.onclick = function () {
+        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
+        challenge.status = challenge.status === 'paused' ? 'active' : 'paused';
+        PH.store.commit();
+        modal.close();
+        PH.refresh();
+        PH.ui.toast(challenge.status === 'paused' ? 'Challenge paused — its slot is kept.' : 'Challenge resumed.', 'ok');
+      };
+      const archiveBtn = el.querySelector('#ch-archive');
+      if (archiveBtn) archiveBtn.onclick = async function () {
+        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
+        if (!(await PH.ui.confirm({ title: 'Archive this challenge?', message: 'It moves to Challenge history and frees its slot.', confirmLabel: 'Archive' }))) return;
+        endChallenge(challenge, 'archived', 'Archived by the user');
+        modal.close();
+        PH.refresh();
+      };
+      const del = el.querySelector('#ch-delete');
+      if (del) del.onclick = async function () {
+        if (!PH.storage.state().ready) { PH.settings.openSettings(); return; }
+        if (!(await PH.ui.confirm({ title: 'Delete this challenge?', message: 'Its tracker data is removed. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
+        PH.state.challenges = PH.state.challenges.filter(function (c) { return c.id !== challenge.id; });
+        PH.store.commit();
+        modal.close();
+        if (location.hash.indexOf('challenge/') !== -1) PH.go('challenges'); else PH.refresh();
+      };
+    }
+
     function refreshLimit(el) {
       const term = (el.querySelector('input[name="ch-term"]:checked') || {}).value || 'short';
       const limit = limitFor(term);
@@ -608,6 +704,36 @@
       });
     }
 
+    /* Turning the split off keeps week 1's tasks as the single list; tasks that
+       lived in the other weeks go away after the user agrees. Turning it on
+       keeps week 1 and leaves the other weeks empty. */
+    async function applySplit(challenge, isEditing, split) {
+      if (!isEditing) return;
+      const plans = challenge.weekPlans || {};
+      if (split) { challenge.splitWeeks = true; return; }
+      if (!PH.scoring.splitWeeks(challenge)) { challenge.splitWeeks = false; return; }
+      const extraWeeks = Object.keys(plans).filter(function (week) {
+        return Number(week) > 1 && (plans[week] || []).length > 0;
+      });
+      if (!extraWeeks.length) { challenge.splitWeeks = false; return; }
+      const ok = await PH.ui.confirm({
+        title: 'Use one task list?',
+        message: 'Turning this off uses one task list for the whole challenge. Tasks added separately for the other weeks will be removed.',
+        confirmLabel: 'Use one list', danger: true,
+      });
+      if (!ok) return;
+      extraWeeks.forEach(function (week) {
+        plans[week] = [];
+        Object.keys(challenge.checks || {}).forEach(function (key) {
+          if (key.indexOf(week + ':') === 0) delete challenge.checks[key];
+        });
+        Object.keys(challenge.exempted || {}).forEach(function (key) {
+          if (key.indexOf(week + ':') === 0) delete challenge.exempted[key];
+        });
+      });
+      challenge.splitWeeks = false;
+    }
+
     async function submit(el) {
       if (!PH.storage.state().ready) { PH.settings.openSettings(); return false; }
       const title = el.querySelector('#ch-title').value.trim();
@@ -631,16 +757,56 @@
       const untouchedLegacyDates = editing && !challenge.durationDays && Number(challenge.weeks) === weeks &&
         startValue === toLocalInput(challenge.start) && endValue === toLocalInput(challenge.end);
       if (!untouchedLegacyDates && actualDays !== requestedDays) { PH.ui.toast('The end date must match the selected duration.', 'err'); return false; }
+      /* Changing the range can change the term, so the slots are checked again. */
       const limit = limitFor(term);
-      if (!editing && limit.blocked) { refreshLimit(el); PH.ui.toast(limit.reason, 'err'); return false; }
+      const others = limit.conflicts.filter(function (other) { return !editing || other.id !== challenge.id; });
+      if (limit.blocked && !editing) { refreshLimit(el); PH.ui.toast(limit.reason, 'err'); return false; }
+      if (editing && others.length >= (term === 'short' ? 1 : 2)) {
+        PH.ui.toast(limit.reason, 'err');
+        return false;
+      }
+
+      /* The state is checked again at save: a challenge can start while its
+         edit screen is open. */
+      if (editing && !editable(challenge)) {
+        modal.close();
+        PH.refresh();
+        PH.ui.toast('This challenge started while you were editing, so it is locked now.', 'err');
+        return false;
+      }
+      const splitInput = el.querySelector('#ch-split');
+      const split = splitInput ? splitInput.checked : true;
+      await applySplit(challenge, editing, split);
+
+      /* A new type starts with a clean tracker, so the old one's data cannot
+         leak into it. */
+      const typeChanged = editing && type && type !== challenge.type;
+      if (typeChanged) {
+        const ok = await PH.ui.confirm({
+          title: 'Change the challenge type?',
+          message: 'The current tracker data is removed: its habits, items, skills or progress. This cannot be undone.',
+          confirmLabel: 'Change type', danger: true,
+        });
+        if (!ok) return false;
+        challenge.weekPlans = {};
+        for (let w = 1; w <= weeks; w++) challenge.weekPlans[w] = [];
+        challenge.checks = {};
+        challenge.exempted = {};
+        challenge.bucket = [];
+        challenge.skills = [];
+        challenge.progress = [];
+      }
 
       if (editing) {
         Object.assign(challenge, {
           title: title, description: description, weeks: weeks,
+          type: type || challenge.type, term: term || challenge.term,
           start: start.toISOString(), end: end.toISOString(),
+          splitWeeks: split,
           coverId: el.dataset.coverId !== undefined ? el.dataset.coverId : challenge.coverId,
           coverPosition: coverPosition,
         });
+        challenge.status = startsInFuture(challenge) ? 'scheduled' : statusOf(challenge);
         if (!untouchedLegacyDates) challenge.durationDays = requestedDays;
         PH.store.commit();
         modal.close();
@@ -657,12 +823,13 @@
         term: term,
         weeks: weeks,
         durationDays: requestedDays,
+        splitWeeks: split,
         start: start.toISOString(),
         end: end.toISOString(),
         categoryId: null,
         section: null,
         coverId: el.dataset.coverId || null,
-        status: 'active',
+        status: start.getTime() > Date.now() ? 'scheduled' : 'active',
         createdAt: new Date().toISOString(),
         rules: [],
         days: {},
@@ -918,8 +1085,15 @@
     const dow = U.parseKey(today).getDay();
     const all = PH.state.routines || [];
     const routines = all.filter(function (r) { return (r.days || []).indexOf(dow) !== -1; });
-    const done = PH.state.routineDone[today] || [];
-    const challengeRunning = PH.store.activeChallenges().some(function (c) { return c.status === 'active' || c.status === 'overdue'; });
+    const done = (PH.state.routineDone[today] || []).filter(function (id) {
+      return routines.some(function (r) { return r.id === id; });
+    });
+    /* A paused challenge has begun, so it keeps the routines locked. */
+    const challengeRunning = PH.state.challenges.some(function (c) {
+      if (['active', 'overdue', 'paused'].indexOf(Cstatus(c)) === -1) return false;
+      return new Date(c.start).getTime() <= Date.now();
+    });
+    function Cstatus(challenge) { return challenge.status || 'active'; }
     /* Ticking is what a running challenge takes over. Adding, editing and
        removing a routine is always the user's call, so those stay live. */
     const row = function (r) {
@@ -935,9 +1109,11 @@
         '<button type="button" class="routine-edit" data-del-routine="' + r.id + '" aria-label="Delete ' + U.escapeHTML(r.name) + '">' + PH.icon('trash', 'ico-sm') + '</button>' +
       '</div>';
     };
-    return '<details class="routine-panel" open>' +
+    /* Closed on every visit: the panel never remembers being open, and the
+       header keeps a small done count so the state is still readable. */
+    return '<details class="routine-panel">' +
       '<summary>' + PH.icon('journal') + 'Today’s routine' +
-        '<span class="tiny muted" style="margin-left:8px">' + routines.length + ' scheduled</span>' +
+        '<span class="routine-summary" style="margin-left:8px">' + (routines.length ? done.length + '/' + routines.length + ' done' : 'none today') + '</span>' +
         '<span class="chev">' + PH.icon('chevron-right', 'ico-sm') + '</span>' +
       '</summary>' +
       '<div class="routine-body">' +
@@ -976,22 +1152,40 @@
         '<span class="challenge-term ' + (short ? 'accent' : '') + '">' + (short ? 'Short-term' : 'Long-term') + '</span>' +
         '<h3 title="' + title + '">' + title + '</h3>' +
         '<span class="challenge-type">' + PH.icon(TYPE_ICONS[challenge.type] || 'flag', 'ico-sm') + PH.store.TYPE_LABELS[challenge.type] + '</span>' +
-        '<span class="challenge-weeks">Week ' + week + ' of ' + challenge.weeks + '</span>' +
+        (challenge.status === 'scheduled'
+          ? '<span class="challenge-weeks">Starts ' + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day') + '</span>'
+          : '') +
+        (challenge.status === 'paused' ? '<span class="badge warning">Paused</span>' : '') +
+        (showsWeeks(challenge) && challenge.status !== 'scheduled'
+          ? '<span class="challenge-weeks">Week ' + week + ' of ' + challenge.weeks + '</span>'
+          : '') +
         (challenge.status === 'overdue'
           ? '<span class="challenge-overdue">Overdue</span>'
           : '<span class="challenge-weeks">' + (left > 0 ? left + (left === 1 ? ' day left' : ' days left') : 'Last day') + '</span>') +
         '<div class="challenge-actions">' +
-          '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Edit ' + title + '">' + PH.icon('pencil') + '</button>' +
+          (editable(challenge)
+            ? '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Edit ' + title + '">' + PH.icon('pencil') + '</button>'
+            : '<button class="btn icon" data-edit-challenge="' + challenge.id + '" aria-label="Locked: ' + title + ' has started">' + PH.icon('lock') + '</button>') +
+          (challenge.status === 'paused'
+            ? '<button class="btn primary sm" data-resume-challenge="' + challenge.id + '">Resume</button>'
+            : '') +
           '<button class="btn outline sm" data-open-challenge="' + challenge.id + '"><span class="open-label">Open Challenge</span>' + PH.icon('arrow-right', 'ico-sm') + '</button>' +
         '</div>' +
       '</div>' +
     '</article>';
   }
 
+  /* Paused and scheduled challenges stay on the page: a pause must never make a
+     challenge disappear, and a planned challenge must be visible before it runs. */
   function sortedChallenges() {
-    return activeForSlots().filter(function (challenge) { return challenge.status !== 'paused'; }).sort(function (a, b) {
+    const rank = { overdue: 0, active: 1, paused: 2, scheduled: 3 };
+    return PH.state.challenges.filter(function (challenge) {
+      return ['active', 'overdue', 'paused', 'scheduled'].indexOf(statusOf(challenge)) !== -1;
+    }).sort(function (a, b) {
       if (a.term !== b.term) return a.term === 'short' ? -1 : 1;
-      if (a.status !== b.status) return a.status === 'overdue' ? -1 : 1;
+      const ra = rank[statusOf(a)] === undefined ? 1 : rank[statusOf(a)];
+      const rb = rank[statusOf(b)] === undefined ? 1 : rank[statusOf(b)];
+      if (ra !== rb) return ra - rb;
       return new Date(a.start) - new Date(b.start);
     });
   }
@@ -1087,6 +1281,16 @@
     el.querySelectorAll('[data-open-challenge]').forEach(function (btn) {
       btn.onclick = function () { PH.go('challenge/' + btn.dataset.openChallenge); };
     });
+    el.querySelectorAll('[data-resume-challenge]').forEach(function (btn) {
+      btn.onclick = guard(function () {
+        const challenge = PH.store.challengeById(btn.dataset.resumeChallenge);
+        if (!challenge) return;
+        challenge.status = 'active';
+        PH.store.commit();
+        PH.refresh();
+        PH.ui.toast('Challenge resumed.', 'ok');
+      });
+    });
     el.querySelectorAll('[data-edit-routine]').forEach(function (btn) {
       btn.onclick = guard(function () {
         const routine = PH.state.routines.find(function (r) { return r.id === btn.dataset.editRoutine; });
@@ -1126,8 +1330,8 @@
       '<div class="card-head"><span class="card-icon">' + PH.icon('rules') + '</span><span class="card-title">Rules</span>' +
         (!readOnly ? '<div class="card-actions"><button class="link-btn" data-add-rule aria-label="Add rule">' + PH.icon('plus', 'ico-sm') + '</button></div>' : '') +
       '</div>' +
-      (challenge.rules.length
-        ? '<div class="rules-list">' + challenge.rules.map(function (rule) {
+      ((challenge.rules || []).length
+        ? '<div class="rules-list">' + (challenge.rules || []).map(function (rule) {
             const count = (rule.strikes || []).length;
             return '<div class="rule-row">' +
               '<div class="rtext">' + U.escapeHTML(rule.text) +
@@ -1178,9 +1382,13 @@
         '<button data-day-state="exempted" class="' + (dayState === 'exempted' ? 'on' : '') + '">Exempted</button>' +
       '</div>' +
       '<div class="flex-between"><span class="tiny muted">' + (dayState === 'exempted' ? 'Clicks excuse today’s items, ' : 'Clicks tick items done, ') + U.fmtDate(today, 'month-day') + '</span></div>' +
-      '<div class="select-wrap"><select class="select" data-week-select aria-label="Week">' +
-        weekOptionsHtml(challenge, selectedWeek) +
-      '</select></div>' +
+      (showsWeeks(challenge)
+        ? '<div class="select-wrap"><select class="select" data-week-select aria-label="Week">' +
+            weekOptionsHtml(challenge, selectedWeek) +
+          '</select></div>'
+        : '<div class="flex-between"><span class="tiny muted">One task list for the whole challenge · ' +
+            U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day') +
+            ' · ' + Math.max(0, daysLeft(challenge)) + ' days left</span></div>') +
       '<div class="row">' +
         '<button class="btn danger sm" data-end-challenge="failed">Challenge failed</button>' +
         '<button class="btn success sm" data-end-challenge="completed">Challenge complete</button>' +
@@ -1189,6 +1397,8 @@
   }
 
   function chartCard(challenge, weekNo, readOnly) {
+    /* A challenge with one task list has no week-by-week view. */
+    if (!showsWeeks(challenge)) return '';
     const dates = weekDates(challenge, weekNo);
     const data = dates.map(function (date) {
       const stats = PH.scoring.challengeStats(challenge, date);
@@ -1214,7 +1424,7 @@
     const dates = weekDates(challenge, weekNo);
     const exempted = challenge.exempted || {};
     const dayKey = function (habitId, date) {
-      return weekNo + ':' + habitId + ':' + U.parseKey(date).getDay();
+      return PH.scoring.habitKey(challenge, weekNo, habitId, date);
     };
     const head = dates.map(function (date) {
       return '<th class="' + (date === today ? 'today' : '') + '">' + U.weekdayShort(date) + ' ' + U.parseKey(date).getDate() +
@@ -1225,8 +1435,8 @@
       let excused = 0;
       const cells = dates.map(function (date) {
         const key = dayKey(habit.id, date);
-        const on = !!(challenge.checks || {})[key];
-        const ex = !!exempted[key];
+        const on = PH.scoring.habitTicked(challenge, weekNo, habit.id, date);
+        const ex = PH.scoring.habitExempt(challenge, weekNo, habit.id, date);
         const future = date > today;
         if (on) done += 1;
         if (ex) excused += 1;
@@ -1247,59 +1457,84 @@
       '</tr>';
     }).join('');
     const foot = dates.map(function (date) {
-      const count = plan.filter(function (habit) { return (challenge.checks || {})[dayKey(habit.id, date)]; }).length;
+      const count = plan.filter(function (habit) { return PH.scoring.habitTicked(challenge, weekNo, habit.id, date); }).length;
       return '<td class="' + (date === today ? 'today' : '') + '">' + count + '</td>';
     }).join('');
     const totalDone = plan.reduce(function (sum, habit) {
-      return sum + dates.filter(function (date) { return challenge.checks[dayKey(habit.id, date)]; }).length;
+      return sum + dates.filter(function (date) { return PH.scoring.habitTicked(challenge, weekNo, habit.id, date); }).length;
     }, 0);
     const totalScheduled = plan.length * dates.length;
     return '<section class="card">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('list') + '</span><span class="card-title">Habit tracker · Week ' + weekNo + '</span>' +
-        (!readOnly ? '<div class="card-actions"><button class="link-btn" data-copy-week>Copy from week</button><button class="link-btn" data-add-habit>+ Habit</button></div>' : '') +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('list') + '</span><span class="card-title">Habit tracker' + (showsWeeks(challenge) ? ' · Week ' + weekNo : '') + '</span>' +
+        (!readOnly ? '<div class="card-actions">' + (showsWeeks(challenge) ? '<button class="link-btn" data-copy-week>Copy from week</button>' : '') + '<button class="link-btn" data-add-habit>+ Habit</button></div>' : '') +
       '</div>' +
       (plan.length
         ? '<div style="overflow-x:auto"><table class="habit-table"><thead><tr><th class="task-col">Tasks</th>' +
             head + '<th>Done</th>' + (!readOnly ? '<th></th>' : '') + '</tr></thead><tbody>' + rows + '</tbody>' +
             '<tfoot><tr><td class="foot-label">Done</td>' + foot + '<td colspan="' + (readOnly ? 1 : 2) + '" class="habit-done">' + totalDone + '</td></tr></tfoot></table></div>' +
           '<div class="tracker-legend"><span>' + PH.icon('check', 'ico-sm') + 'Done</span><span>' + PH.icon('minus', 'ico-sm') + 'Exempted</span><span><i class="legend-empty"></i>Empty</span></div>' +
-          '<div class="week-total"><span>Week total</span><b>' + totalDone + ' / ' + totalScheduled + '</b><div class="progress"><i style="width:' + (totalScheduled ? Math.round((totalDone / totalScheduled) * 100) : 0) + '%"></i></div>' +
-          '<span>' + (week === weekNo ? 'current week' : 'stored separately') + '</span></div>'
+          '<div class="week-total"><span>' + (showsWeeks(challenge) ? 'Week total' : 'Task list total') + '</span><b>' + totalDone + ' / ' + totalScheduled + '</b><div class="progress"><i style="width:' + (totalScheduled ? Math.round((totalDone / totalScheduled) * 100) : 0) + '%"></i></div>' +
+          '<span>' + (showsWeeks(challenge) ? (week === weekNo ? 'current week' : 'stored separately') : 'whole challenge') + '</span></div>'
         : PH.ui.empty('list', 'No habits in week ' + weekNo + ' yet', 'Add the habits for this week. Other weeks stay untouched.', !readOnly ? '<button class="btn sm primary mt-2" data-add-habit>Add habit</button>' : '')) +
     '</section>';
   }
 
-  function bucketTracker(challenge, readOnly) {
+  function bucketItemsFor(challenge, weekNo) {
     const items = challenge.bucket || [];
+    if (!showsWeeks(challenge)) return items;
+    return items.filter(function (item) { return !item.week || Number(item.week) === Number(weekNo); });
+  }
+
+  function itemHours(item) {
+    return (item.hoursLog || []).reduce(function (sum, row) { return sum + (Number(row.hours) || 0); }, 0);
+  }
+
+  function bucketTracker(challenge, readOnly, weekNo) {
+    const items = bucketItemsFor(challenge, weekNo);
     const done = items.filter(function (i) { return i.doneAt; }).length;
     const percent = items.length ? Math.round((done / items.length) * 100) : 0;
     return '<section class="card">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('target') + '</span><span class="card-title">Bucket list</span>' +
-        (!readOnly ? '<div class="card-actions"><button class="link-btn" data-add-bucket>+ Item</button></div>' : '') +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('target') + '</span><span class="card-title">Bucket list' + (showsWeeks(challenge) ? ' · Week ' + weekNo : '') + '</span>' +
+        (!readOnly ? '<div class="card-actions">' + (showsWeeks(challenge) ? '<button class="link-btn" data-copy-week>Copy from week</button>' : '') + '<button class="link-btn" data-add-bucket>+ Item</button></div>' : '') +
       '</div>' +
       '<div class="bucket-summary mt-3"><span class="big">' + done + ' / ' + items.length + '</span><div class="progress"><i style="width:' + percent + '%"></i></div><span class="tiny muted">' + percent + '%</span></div>' +
       (items.length
-        ? '<div class="bucket-list">' + items.map(function (item, index) {
+        ? '<div class="bucket-list" data-drag-list>' + items.map(function (item, index) {
             const ex = !!(challenge.exempted || {})[item.id + ':' + U.todayKey()];
-            return '<div class="bucket-item ' + (item.doneAt ? 'done' : '') + (ex ? ' ex' : '') + '">' +
+            const category = PH.store.categoryById(item.categoryId);
+            const hours = itemHours(item);
+            return '<div class="bucket-item ' + (item.doneAt ? 'done' : '') + (ex ? ' ex' : '') + '" data-bucket-row="' + item.id + '">' +
+              (!readOnly ? '<button class="drag-handle" data-drag-handle aria-label="Hold and drag ' + U.escapeHTML(item.text) + '">' + PH.icon('more', 'ico-sm') + '</button>' : '') +
               '<button class="check" style="padding:0;border:0;background:none;width:auto" ' + (readOnly ? 'disabled' : 'data-bucket-toggle="' + item.id + '"') + ' aria-pressed="' + (!!item.doneAt || ex) + '" aria-label="' + (ex ? 'Exempted: ' : '') + U.escapeHTML(item.text) + '">' +
                 '<input type="checkbox" ' + (item.doneAt ? 'checked' : '') + ' tabindex="-1"><span class="box">' + PH.icon(ex ? 'minus' : 'check') + '</span></button>' +
-              '<span class="btext">' + U.escapeHTML(item.text) + '</span>' +
+              '<span class="btext">' + U.escapeHTML(item.text) +
+                (category ? '<span class="tiny muted"> · ' + U.escapeHTML(category.name) + '</span>' : '') +
+                (hours ? '<span class="btime"> · ' + U.hours(hours * 3600) + '</span>' : '') +
+              '</span>' +
               (ex ? '<span class="ex-flag">Exempted</span>' : '') +
               (item.doneAt ? '<span class="btime">' + U.fmtDate(U.dateKey(new Date(item.doneAt)), 'month-day') + '</span>' : '') +
               (!readOnly ? '<span class="reorder"><button data-bucket-move="' + index + ':-1" aria-label="Move up" style="transform:rotate(-90deg)">' + PH.icon('chevron-right', 'ico-sm') + '</button>' +
                 '<button data-bucket-move="' + index + ':1" aria-label="Move down" style="transform:rotate(90deg)">' + PH.icon('chevron-right', 'ico-sm') + '</button></span>' +
+                '<button class="link-btn" data-bucket-hours="' + item.id + '" aria-label="Add hours to ' + U.escapeHTML(item.text) + '">' + PH.icon('clock', 'ico-sm') + '</button>' +
                 '<button class="link-btn" data-bucket-del="' + item.id + '" aria-label="Delete item">' + PH.icon('close', 'ico-sm') + '</button>' : '') +
             '</div>';
           }).join('') + '</div>'
         : PH.ui.empty('target', 'The list is empty', 'Add the first thing this challenge gets done.', !readOnly ? '<button class="btn sm primary mt-2" data-add-bucket>Add item</button>' : '')) +
+      (!readOnly ? '<p class="hint mt-2">Hold the grip to reorder. Hours on an item go to its hobby, not to a habit.</p>' : '') +
     '</section>';
   }
 
-  function skillTracker(challenge, readOnly) {
+  /* Skills belong to a week too when the challenge is split. */
+  function skillsFor(challenge, weekNo) {
     const skills = challenge.skills || [];
+    if (!showsWeeks(challenge)) return skills;
+    return skills.filter(function (skill) { return !skill.week || Number(skill.week) === Number(weekNo); });
+  }
+
+  function skillTracker(challenge, readOnly, weekNo) {
+    const skills = skillsFor(challenge, weekNo);
     return '<section class="card">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('timer') + '</span><span class="card-title">Skill tracker</span>' +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('timer') + '</span><span class="card-title">Skill tracker' + (showsWeeks(challenge) ? ' · Week ' + weekNo : '') + '</span>' +
         (!readOnly ? '<div class="card-actions"><button class="link-btn" data-add-skill>+ Skill</button></div>' : '') +
       '</div>' +
       (skills.length
@@ -1308,17 +1543,25 @@
               (skill.adjustments || []).reduce(function (sum, a) { return sum + (a.seconds || 0); }, 0);
             const running = skill.runningStart && !readOnly;
             const category = PH.store.categoryById(skill.categoryId);
+            const cap = Number(skill.maxHours) || 0;
+            const capSeconds = cap * 3600;
+            const capPercent = capSeconds ? Math.min(100, Math.round((seconds / capSeconds) * 100)) : 0;
             return '<div class="skill-card ' + (running ? 'running' : '') + '" data-skill-card="' + skill.id + '">' +
-              '<div class="name"><i style="background:' + (skill.color || 'var(--accent)') + '"></i>' + U.escapeHTML(skill.name) +
+              '<div class="name"><i style="background:' + (skill.color || 'var(--accent)' ) + '"></i>' + U.escapeHTML(skill.name) +
                 (!readOnly ? '<button class="link-btn" data-del-skill="' + skill.id + '" style="margin-left:auto" aria-label="Delete skill">' + PH.icon('close', 'ico-sm') + '</button>' : '') +
               '</div>' +
-              '<div class="total" data-skill-total>' + U.duration(seconds) + '</div>' +
+              '<div class="total" data-skill-total>' + U.duration(seconds) + (cap ? ' / ' + U.hours(capSeconds) : '') + '</div>' +
               '<div class="sub">' + (category ? U.escapeHTML(category.name) : 'No category') + ' · ' + (skill.sessions || []).length + ' sessions</div>' +
+              (cap
+                ? '<div class="progress mt-1"><i style="width:' + capPercent + '%"></i></div><span class="tiny muted">' + capPercent + '% of the ' + U.hours(capSeconds) + ' goal</span>' +
+                  (seconds >= capSeconds ? ' <span class="badge">Goal reached</span>' : '')
+                : '') +
               (running
                 ? '<div class="flex mt-2"><span class="live-timer" data-live-timer data-start="' + skill.runningStart + '">00:00:00</span><span class="tiny muted">running</span></div>' +
                   '<div class="timer"><button class="btn sm outline" data-skill-stop="' + skill.id + '">Stop & save</button></div>'
                 : (!readOnly ? '<div class="timer"><button class="btn sm primary" data-skill-start="' + skill.id + '">' + (seconds ? 'Resume timer' : 'Start timer') + '</button>' +
-                  '<button class="btn sm outline" data-skill-manual="' + skill.id + '" aria-label="Adjust time manually">± Time</button></div>' : '')) +
+                  '<button class="btn sm outline" data-skill-manual="' + skill.id + '" aria-label="Adjust time manually">± Time</button>' +
+                  '<button class="btn sm ghost" data-skill-goal="' + skill.id + '" aria-label="Set the hour goal for ' + U.escapeHTML(skill.name) + '">Goal</button></div>' : '')) +
               ((skill.sessions || []).length && !readOnly
                 ? '<div class="sessions">' + skill.sessions.slice(-3).reverse().map(function (s) {
                     return '<span>' + U.fmtDate(U.dateKey(new Date(s.start)), 'month-day') + ' · ' + U.duration(s.seconds) + '</span>';
@@ -1330,12 +1573,18 @@
     '</section>';
   }
 
-  function progressTracker(challenge, readOnly) {
+  function progressItemsFor(challenge, weekNo) {
     const items = challenge.progress || [];
+    if (!showsWeeks(challenge)) return items;
+    return items.filter(function (item) { return !item.week || Number(item.week) === Number(weekNo); });
+  }
+
+  function progressTracker(challenge, readOnly, weekNo) {
+    const items = progressItemsFor(challenge, weekNo);
     const overall = items.length ? Math.round(items.reduce(function (sum, i) { return sum + (i.value || 0); }, 0) / items.length) : 0;
     return '<section class="card">' +
-      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Progress checklist</span>' +
-        (!readOnly ? '<div class="card-actions"><button class="link-btn" data-add-progress>+ Item</button></div>' : '') +
+      '<div class="card-head"><span class="card-icon">' + PH.icon('analysis') + '</span><span class="card-title">Progress checklist' + (showsWeeks(challenge) ? ' · Week ' + weekNo : '') + '</span>' +
+        (!readOnly ? '<div class="card-actions">' + (showsWeeks(challenge) ? '<button class="link-btn" data-copy-week>Copy from week</button>' : '') + '<button class="link-btn" data-add-progress>+ Item</button></div>' : '') +
       '</div>' +
       (items.length
         ? '<div class="progress-total mt-3"><b>' + overall + '%</b><div class="progress"><i style="width:' + overall + '%"></i></div><span class="tiny muted">overall</span></div>' +
@@ -1344,6 +1593,7 @@
             return '<div class="progress-item">' +
               '<div class="pi-head"><i style="width:7px;height:7px;border-radius:2px;background:' + (item.color || 'var(--accent)') + '"></i>' +
                 U.escapeHTML(item.name) + (category ? ' <span class="tiny muted">· ' + U.escapeHTML(category.name) + '</span>' : '') +
+                (Number(item.timeHours) > 0 ? ' <span class="tiny muted">· ' + U.hours(Number(item.timeHours) * 3600) + '</span>' : '') +
                 '<span class="pct">' + Math.round(item.value || 0) + '%</span>' +
                 (!readOnly ? '<button class="link-btn" data-del-progress="' + item.id + '" aria-label="Delete item">' + PH.icon('close', 'ico-sm') + '</button>' : '') +
               '</div>' +
@@ -1609,6 +1859,124 @@
     });
   }
 
+  /* Copy from week works for every challenge type, not only the habit tracker. */
+  function weekItems(challenge) {
+    if (challenge.type === 'bucket') return challenge.bucket || [];
+    if (challenge.type === 'progress') return challenge.progress || [];
+    if (challenge.type === 'skill') return challenge.skills || [];
+    return [];
+  }
+
+  function openCopyWeekAny(challenge, targetWeek) {
+    if (challenge.type === 'habit') { openCopyWeek(challenge, targetWeek); return; }
+    const items = weekItems(challenge);
+    const weeksOf = function () {
+      const set = {};
+      items.forEach(function (item) { if (item.week) set[item.week] = (set[item.week] || 0) + 1; });
+      return set;
+    };
+    const sources = Object.keys(weeksOf()).map(Number).filter(function (week) { return week !== Number(targetWeek); });
+    if (!sources.length) { PH.ui.toast('Add items to another week before copying.', 'err'); return; }
+    PH.ui.openModal({
+      title: 'Copy to week ' + targetWeek,
+      subtitle: 'Items are copied with fresh progress. Their hours are not copied.',
+      body: '<div class="field"><label for="copy-source-week">Copy from</label><div class="select-wrap"><select class="select" id="copy-source-week">' +
+        sources.map(function (week) { return '<option value="' + week + '">Week ' + week + ' · ' + weeksOf()[week] + ' items</option>'; }).join('') +
+        '</select></div></div>',
+      actions: [
+        { label: 'Cancel', kind: 'ghost' },
+        { label: 'Copy items', kind: 'primary', onClick: async function (el) {
+          const source = Number(el.querySelector('#copy-source-week').value);
+          const existing = items.filter(function (item) { return Number(item.week) === Number(targetWeek); });
+          if (existing.length && !(await PH.ui.confirm({
+            title: 'Replace week ' + targetWeek + '?',
+            message: 'Its items are removed and replaced by the copied ones.',
+            confirmLabel: 'Replace items', danger: true,
+          }))) return false;
+          const kept = items.filter(function (item) { return Number(item.week) !== Number(targetWeek); });
+          const copied = items.filter(function (item) { return Number(item.week) === source; }).map(function (item) {
+            const copy = Object.assign({}, item, { id: U.uid(challenge.type), week: targetWeek });
+            if (challenge.type === 'bucket') { copy.doneAt = null; copy.hoursLog = []; }
+            if (challenge.type === 'progress') { copy.value = 0; copy.history = [{ at: new Date().toISOString(), value: 0 }]; }
+            if (challenge.type === 'skill') { copy.sessions = []; copy.adjustments = []; copy.runningStart = null; }
+            return copy;
+          });
+          const next = kept.concat(copied);
+          if (challenge.type === 'bucket') challenge.bucket = next;
+          else if (challenge.type === 'progress') challenge.progress = next;
+          else challenge.skills = next;
+          PH.store.commit();
+          PH.refresh();
+          PH.ui.toast('Copied ' + copied.length + ' item' + (copied.length === 1 ? '' : 's') + ' to week ' + targetWeek, 'ok');
+        } },
+      ],
+    });
+  }
+
+  /* Press and hold a row's grip, move it, drop it. Other rows shift aside while
+     the pointer moves, and the list scrolls near its edges. */
+  function bindDragList(el, challenge) {
+    if (challenge.type !== 'bucket') return;
+    const list = el.querySelector('[data-drag-list]');
+    if (!list) return;
+    let active = null;
+    list.querySelectorAll('[data-drag-handle]').forEach(function (handle) {
+      handle.addEventListener('pointerdown', function (event) {
+        const row = handle.closest('[data-bucket-row]');
+        if (!row) return;
+        event.preventDefault();
+        const rows = Array.from(list.querySelectorAll('[data-bucket-row]'));
+        active = { row: row, startIndex: rows.indexOf(row), ghost: null };
+        const box = row.getBoundingClientRect();
+        active.offsetY = event.clientY - box.top;
+        active.ghost = row.cloneNode(true);
+        active.ghost.className = row.className + ' drag-ghost';
+        active.ghost.style.cssText = 'position:fixed;left:' + box.left + 'px;top:' + box.top + 'px;width:' + box.width + 'px;pointer-events:none;z-index:9999;opacity:.9;';
+        document.body.appendChild(active.ghost);
+        row.classList.add('dragging');
+        try { handle.setPointerCapture(event.pointerId); } catch (e) { /* older WebView */ }
+        const move = function (moveEvent) {
+          if (!active) return;
+          active.ghost.style.top = (moveEvent.clientY - active.offsetY) + 'px';
+          const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+          const over = target && target.closest ? target.closest('[data-bucket-row]') : null;
+          if (over && over !== active.row && over.parentNode === list) {
+            const overBox = over.getBoundingClientRect();
+            const after = moveEvent.clientY > overBox.top + overBox.height / 2;
+            list.insertBefore(active.row, after ? over.nextSibling : over);
+          }
+        };
+        const up = function () {
+          if (!active) return;
+          document.removeEventListener('pointermove', move);
+          document.removeEventListener('pointerup', up);
+          document.removeEventListener('pointercancel', up);
+          if (active.ghost && active.ghost.parentNode) active.ghost.parentNode.removeChild(active.ghost);
+          active.row.classList.remove('dragging');
+          const rows = Array.from(list.querySelectorAll('[data-bucket-row]'));
+          const endIndex = rows.indexOf(active.row);
+          const startIndex = active.startIndex;
+          active = null;
+          if (endIndex === startIndex) return;
+          const visible = bucketItemsFor(challenge, Number(challenge.viewWeek) || 1);
+          const id = rows[endIndex].dataset.bucketRow;
+          const moved = (challenge.bucket || []).find(function (item) { return item.id === id; });
+          if (!moved) return;
+          const rest = (challenge.bucket || []).filter(function (item) { return item.id !== id; });
+          const anchor = rows[endIndex + 1] ? rest.findIndex(function (item) { return item.id === rows[endIndex + 1].dataset.bucketRow; }) : -1;
+          if (anchor === -1) rest.push(moved);
+          else rest.splice(anchor, 0, moved);
+          challenge.bucket = rest;
+          PH.store.commit();
+          PH.refresh();
+        };
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', up);
+      });
+    });
+  }
+
   function notesFor(challenge) {
     const category = PH.store.categoryById(challenge.categoryId);
     return '<section class="card">' +
@@ -1652,13 +2020,19 @@
       return;
     }
     const readOnly = opts.readOnly || challenge.status === 'completed' || challenge.status === 'failed' || challenge.status === 'archived';
-    const weekNo = Number(challenge.viewWeek) || PH.scoring.weekForDate(challenge, U.todayKey());
+    /* The selected week defaults to the challenge's current week while it runs;
+       a challenge with one task list has no weeks at all. */
+    const running = new Date(challenge.start).getTime() <= Date.now() && new Date(challenge.end).getTime() >= Date.now();
+    const fallbackWeek = showsWeeks(challenge) ? (running ? PH.scoring.weekForDate(challenge, U.todayKey()) : 1) : 1;
+    const weekNo = showsWeeks(challenge)
+      ? Math.max(1, Math.min(Number(challenge.weeks) || 1, Number(challenge.viewWeek) || fallbackWeek))
+      : 1;
     challenge.viewWeek = weekNo;
 
     const tracker = challenge.type === 'habit' ? habitTracker(challenge, weekNo, readOnly)
-      : challenge.type === 'bucket' ? bucketTracker(challenge, readOnly)
-      : challenge.type === 'skill' ? skillTracker(challenge, readOnly)
-      : progressTracker(challenge, readOnly);
+      : challenge.type === 'bucket' ? bucketTracker(challenge, readOnly, weekNo)
+      : challenge.type === 'skill' ? skillTracker(challenge, readOnly, weekNo)
+      : progressTracker(challenge, readOnly, weekNo);
 
     el.innerHTML =
       '<button class="crumb" data-go-back>' + PH.icon('chevron-left', 'ico-sm') + (opts.history ? 'Challenge history' : 'Go back') + '</button>' +
@@ -1667,7 +2041,8 @@
           '<h1>' + U.escapeHTML(challenge.title) + '</h1>' +
           '<div class="detail-meta">' +
             '<span class="chip">' + PH.icon('clock', 'ico-sm') + U.fmtDate(U.dateKey(new Date(challenge.start)), 'month-day-year') + ' → ' + U.fmtDate(U.dateKey(new Date(challenge.end)), 'month-day-year') + '</span>' +
-            '<span class="badge accent">Week ' + weekNo + ' of ' + challenge.weeks + '</span>' +
+            (showsWeeks(challenge) ? '<span class="badge accent">Week ' + weekNo + ' of ' + challenge.weeks + '</span>' : '') +
+            (challenge.status === 'scheduled' ? '<span class="badge accent">Scheduled</span>' : '') +
             '<span class="badge ' + (challenge.term === 'short' ? 'accent' : '') + '">' + (challenge.term === 'short' ? 'Short-term' : 'Long-term') + '</span>' +
             (challenge.status === 'overdue' ? '<span class="badge danger">Overdue</span>' : '') +
             (challenge.status === 'paused' ? '<span class="badge warning">Paused</span>' : '') +
@@ -1714,6 +2089,7 @@
       btn.onclick = guard(async function () {
         const text = await PH.ui.promptModal({ title: 'Add a rule', label: 'Rule', placeholder: 'No phone before noon', confirmLabel: 'Add rule' });
         if (!text) return;
+        challenge.rules = challenge.rules || [];
         challenge.rules.push({ id: U.uid('rule'), text: text, strikes: [] });
         PH.store.commit();
         PH.refresh();
@@ -1799,7 +2175,7 @@
       btn.onclick = guard(function () { openAddHabit(challenge, weekNo); });
     });
     el.querySelectorAll('[data-copy-week]').forEach(function (btn) {
-      btn.onclick = guard(function () { openCopyWeek(challenge, weekNo); });
+      btn.onclick = guard(function () { openCopyWeekAny(challenge, weekNo); });
     });
     el.querySelectorAll('[data-habit-menu]').forEach(function (btn) {
       btn.onclick = guard(function () { openHabitMenu(challenge, weekNo, btn.dataset.habitMenu); });
@@ -1842,12 +2218,75 @@
 
     /* bucket */
     el.querySelectorAll('[data-add-bucket]').forEach(function (btn) {
-      btn.onclick = guard(async function () {
-        const text = await PH.ui.promptModal({ title: 'Add to the bucket list', label: 'Item', placeholder: 'Run a 10k', confirmLabel: 'Add item' });
-        if (!text) return;
-        challenge.bucket.push({ id: U.uid('bucket'), text: text, doneAt: null });
-        PH.store.commit();
-        PH.refresh();
+      btn.onclick = guard(function () {
+        const categories = PH.state.categories || [];
+        PH.ui.openModal({
+          title: 'Add to the bucket list',
+          subtitle: 'Pick the hobby the item belongs to, so its hours land in the right place.',
+          body:
+            '<div class="field"><label for="bk-text">Item</label><input class="input" id="bk-text" placeholder="Run a 10k" autofocus maxlength="80"></div>' +
+            '<div class="field"><label for="bk-hobby">Hobby</label><div class="select-wrap"><select class="select" id="bk-hobby">' +
+              '<option value="">No hobby</option>' + categories.map(function (cat) { return '<option value="' + cat.id + '">' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
+            '</select></div></div>',
+          actions: [
+            { label: 'Cancel', kind: 'ghost' },
+            { label: 'Add item', kind: 'primary', onClick: function (modalEl) {
+              const text = modalEl.querySelector('#bk-text').value.trim();
+              if (!text) { PH.ui.toast('Name the item.', 'err'); return false; }
+              challenge.bucket.push({
+                id: U.uid('bucket'), text: text, doneAt: null,
+                categoryId: modalEl.querySelector('#bk-hobby').value || null,
+                week: showsWeeks(challenge) ? weekNo : undefined,
+                hoursLog: [],
+              });
+              PH.store.commit();
+              PH.refresh();
+            } },
+          ],
+        });
+      });
+    });
+    el.querySelectorAll('[data-bucket-hours]').forEach(function (btn) {
+      btn.onclick = guard(function () {
+        const item = (challenge.bucket || []).find(function (i) { return i.id === btn.dataset.bucketHours; });
+        if (!item) return;
+        const categories = PH.state.categories || [];
+        PH.ui.openModal({
+          title: 'Hours · ' + item.text,
+          subtitle: 'The hours go to the hobby. No habit is created.',
+          body:
+            '<div class="field"><label for="bh-hours">Hours</label><input class="input" id="bh-hours" type="number" min="0.1" step="0.1" value="1" autofocus></div>' +
+            '<div class="field"><label for="bh-date">Date</label><input class="input" type="date" id="bh-date" value="' + U.todayKey() + '"></div>' +
+            '<div class="field"><label for="bh-hobby">Hobby</label><div class="select-wrap"><select class="select" id="bh-hobby">' +
+              categories.map(function (cat) { return '<option value="' + cat.id + '"' + (cat.id === item.categoryId ? ' selected' : '') + '>' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
+            '</select></div>' +
+            (!categories.length ? '<span class="hint">Create a hobby first, so these hours have a place to land.</span>' : '') + '</div>',
+          dangerZone: (item.hoursLog || []).length ? '<button type="button" class="btn sm danger" id="bh-clear">Clear all hours</button>' : '',
+          actions: [
+            { label: 'Cancel', kind: 'ghost' },
+            { label: 'Save hours', kind: 'primary', onClick: function (modalEl) {
+              const hours = Number(modalEl.querySelector('#bh-hours').value);
+              if (!(hours > 0)) { PH.ui.toast('Hours must be more than zero.', 'err'); return false; }
+              const categoryId = modalEl.querySelector('#bh-hobby').value;
+              if (!categoryId) { PH.ui.toast('Choose the hobby for these hours.', 'err'); return false; }
+              item.categoryId = categoryId;
+              item.hoursLog = item.hoursLog || [];
+              item.hoursLog.push({ id: U.uid('hours'), hours: hours, date: modalEl.querySelector('#bh-date').value || U.todayKey() });
+              PH.store.commit();
+              PH.refresh();
+            } },
+          ],
+          onMount: function (modalEl) {
+            const clear = modalEl.querySelector('#bh-clear');
+            if (clear) clear.onclick = async function () {
+              if (!(await PH.ui.confirm({ title: 'Clear the hours on this item?', message: 'Its entries leave the activity log.', confirmLabel: 'Clear', danger: true }))) return;
+              item.hoursLog = [];
+              PH.store.commit();
+              PH.ui.closeAllModals();
+              PH.refresh();
+            };
+          },
+        });
       });
     });
     el.querySelectorAll('[data-bucket-toggle]').forEach(function (btn) {
@@ -1900,10 +2339,13 @@
           title: 'Add a skill',
           body:
             '<div class="field"><label for="skill-name">Skill</label><input class="input" id="skill-name" placeholder="Piano" autofocus maxlength="48"></div>' +
-            '<div class="form-grid"><div class="field"><label for="skill-category">Category</label><div class="select-wrap"><select class="select" id="skill-category">' +
+            '<div class="form-grid"><div class="field"><label for="skill-category">Hobby</label><div class="select-wrap"><select class="select" id="skill-category">' +
               '<option value="">None</option>' + PH.state.categories.map(function (cat) { return '<option value="' + cat.id + '">' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
             '</select></div></div>' +
-            '<div class="field"><label for="skill-color">Colour</label><input type="color" id="skill-color" value="' + (PH.state.categories[0] ? PH.state.categories[0].color : '#8b5cf6') + '"></div></div>',
+            '<div class="field"><label for="skill-color">Colour</label><input type="color" id="skill-color" value="' + (PH.state.categories[0] ? PH.state.categories[0].color : '#8b5cf6') + '"></div></div>' +
+            '<div class="field"><label for="skill-max">Maximum hours <span class="tiny muted">· optional</span></label>' +
+              '<input class="input" id="skill-max" type="number" min="0.5" step="0.5" placeholder="No limit">' +
+              '<span class="hint">The timer stops by itself at this goal. Hours land in the chosen hobby.</span></div>',
           actions: [
             { label: 'Cancel', kind: 'ghost' },
             {
@@ -1911,7 +2353,15 @@
               onClick: function (modalEl) {
                 const name = modalEl.querySelector('#skill-name').value.trim();
                 if (!name) { PH.ui.toast('Name the skill.', 'err'); return false; }
-                challenge.skills.push({ id: U.uid('skill'), name: name, categoryId: modalEl.querySelector('#skill-category').value || null, color: modalEl.querySelector('#skill-color').value, sessions: [], adjustments: [] });
+                const max = Number(modalEl.querySelector('#skill-max').value);
+                challenge.skills.push({
+                  id: U.uid('skill'), name: name,
+                  categoryId: modalEl.querySelector('#skill-category').value || null,
+                  color: modalEl.querySelector('#skill-color').value,
+                  maxHours: max > 0 ? max : null,
+                  week: showsWeeks(challenge) ? weekNo : undefined,
+                  sessions: [], adjustments: [],
+                });
                 PH.store.commit();
                 PH.refresh();
               },
@@ -1939,6 +2389,27 @@
         PH.store.commit();
         PH.refresh();
         PH.ui.toast('Session saved', 'ok');
+      });
+    });
+    el.querySelectorAll('[data-skill-goal]').forEach(function (btn) {
+      btn.onclick = guard(function () {
+        const skill = challenge.skills.find(function (s) { return s.id === btn.dataset.skillGoal; });
+        if (!skill) return;
+        PH.ui.openModal({
+          title: 'Hour goal · ' + skill.name,
+          subtitle: 'The timer stops by itself when this many hours are reached.',
+          body: '<div class="field"><label for="skill-goal-hours">Maximum hours</label>' +
+            '<input class="input" id="skill-goal-hours" type="number" min="0" step="0.5" value="' + (Number(skill.maxHours) || '') + '" placeholder="No limit" autofocus></div>',
+          actions: [
+            { label: 'Cancel', kind: 'ghost' },
+            { label: 'Save goal', kind: 'primary', onClick: function (modalEl) {
+              const value = Number(modalEl.querySelector('#skill-goal-hours').value);
+              skill.maxHours = value > 0 ? value : null;
+              PH.store.commit();
+              PH.refresh();
+            } },
+          ],
+        });
       });
     });
     el.querySelectorAll('[data-skill-manual]').forEach(function (btn) {
@@ -1984,10 +2455,13 @@
           title: 'Add a progress item',
           body:
             '<div class="field"><label for="progress-name">Item</label><input class="input" id="progress-name" placeholder="Homepage" autofocus maxlength="48"></div>' +
-            '<div class="form-grid"><div class="field"><label for="progress-category">Category</label><div class="select-wrap"><select class="select" id="progress-category">' +
+            '<div class="form-grid"><div class="field"><label for="progress-category">Hobby</label><div class="select-wrap"><select class="select" id="progress-category">' +
               '<option value="">None</option>' + PH.state.categories.map(function (cat) { return '<option value="' + cat.id + '">' + U.escapeHTML(cat.name) + '</option>'; }).join('') +
             '</select></div></div>' +
-            '<div class="field"><label for="progress-color">Colour</label><input type="color" id="progress-color" value="' + (PH.state.categories[0] ? PH.state.categories[0].color : '#8b5cf6') + '"></div></div>',
+            '<div class="field"><label for="progress-color">Colour</label><input type="color" id="progress-color" value="' + (PH.state.categories[0] ? PH.state.categories[0].color : '#8b5cf6') + '"></div></div>' +
+            '<div class="field"><label for="progress-time">Time for this task <span class="tiny muted">· hours</span></label>' +
+              '<input class="input" id="progress-time" type="number" min="0.1" step="0.1" placeholder="No time">' +
+              '<span class="hint">The time is logged to the hobby once, when the task reaches 100%. A hobby is required when a time is set.</span></div>',
           actions: [
             { label: 'Cancel', kind: 'ghost' },
             {
@@ -1995,10 +2469,15 @@
               onClick: function (el2) {
                 const name = el2.querySelector('#progress-name').value.trim();
                 if (!name) { PH.ui.toast('Name the item.', 'err'); return false; }
+                const categoryId = el2.querySelector('#progress-category').value || null;
+                const timeHours = Number(el2.querySelector('#progress-time').value) || 0;
+                if (timeHours > 0 && !categoryId) { PH.ui.toast('Choose the hobby for this task’s time.', 'err'); return false; }
                 challenge.progress.push({
                   id: U.uid('progress'), name: name,
-                  categoryId: el2.querySelector('#progress-category').value || null,
+                  categoryId: categoryId,
                   color: el2.querySelector('#progress-color').value,
+                  timeHours: timeHours > 0 ? timeHours : null,
+                  week: showsWeeks(challenge) ? weekNo : undefined,
                   value: 0, history: [{ at: new Date().toISOString(), value: 0 }],
                 });
                 PH.store.commit();
@@ -2042,6 +2521,7 @@
       });
     });
 
+    bindDragList(el, challenge);
     startLiveTimers(el, challenge);
   }
 

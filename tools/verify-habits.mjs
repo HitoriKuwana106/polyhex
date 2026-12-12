@@ -100,7 +100,21 @@ expect('dragging left moves the row forward', follow.during > follow.before, tru
 
 /* ------------------------------ button sizes ------------------------------- */
 await page.evaluate(() => PH.go('challenges'));
-await page.waitForSelector('.routine-foot', { timeout: 30000 });
+/* Today's routine is closed by default on every visit; the test opens it. */
+const routineCollapsed = await page.evaluate(() => {
+  const panel = document.querySelector('.routine-panel');
+  return !!panel && !panel.open;
+});
+expect('Today’s routine starts collapsed', routineCollapsed, true);
+async function openRoutinePanel() {
+  const closed = await page.evaluate(() => {
+    const panel = document.querySelector('.routine-panel');
+    return !!panel && !panel.open;
+  });
+  if (closed) await page.click('.routine-panel summary');
+  await page.waitForSelector('.routine-foot', { state: 'visible', timeout: 20000 });
+}
+await openRoutinePanel();
 const sizes = await page.evaluate(() => {
   const foot = document.querySelector('.routine-foot');
   const add = foot.querySelector('[data-add-routine]');
@@ -119,6 +133,7 @@ await page.evaluate(() => {
   PH.store.commit();
   PH.refresh();
 });
+await openRoutinePanel();
 await page.click('.routine-foot [data-add-routine]');
 await page.waitForSelector('#rt-hours', { timeout: 20000 });
 const hasHoursField = await page.evaluate(() => !!document.querySelector('#rt-hours'));
@@ -128,6 +143,7 @@ await page.fill('#rt-name', 'Morning walk');
 await page.fill('#rt-hours', '0.5');
 await page.click('#modal-layer button:has-text("Add routine")');
 await page.waitForTimeout(900);
+await openRoutinePanel();
 const saved = await page.evaluate(() => {
   const routine = PH.state.routines.find((r) => r.name === 'Morning walk');
   return routine ? { hours: routine.hours, days: routine.days.length, categoryId: routine.categoryId } : null;

@@ -162,7 +162,7 @@
 
   /* ------------------------------ challenge math --------------------------- */
   function planFor(challenge, week) {
-    return (challenge.weekPlans && challenge.weekPlans[week]) || [];
+    return PH.scoring.planForWeek(challenge, week);
   }
 
   function challengeHobbyTotals(challenge, snapshot) {
@@ -304,8 +304,11 @@
     const total = clampPct(mean(days.map(function (day) { return day.value; })));
     const perfectDays = days.filter(function (day) { return day.perfect; }).length;
 
+    /* A challenge with one task list has no weeks anywhere, so it has no best or
+       worst week either. */
     const weeks = [];
-    for (let i = 0; i < days.length; i += 7) {
+    const weekly = PH.scoring.splitWeeks(challenge);
+    for (let i = 0; weekly && i < days.length; i += 7) {
       const slice = days.slice(i, i + 7);
       weeks.push({
         no: weeks.length + 1,
