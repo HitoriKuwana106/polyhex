@@ -303,7 +303,7 @@
       { title: 'Poly Notes', meta: 'The vault and graph', route: 'notes' },
       { title: 'Calendar', meta: 'Journals and analysis', route: 'calendar' },
       { title: 'Analysis', meta: 'Mind, Body, Soul', route: 'analysis' },
-      { title: 'Cash Flow', meta: 'Coming soon', route: 'cashflow' },
+      { title: 'Poly Cash', meta: 'Expenses, assets and savings', route: 'cashflow' },
     ] });
     const challenges = PH.state.challenges.map(function (challenge) {
       return {

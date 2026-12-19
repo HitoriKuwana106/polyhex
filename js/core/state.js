@@ -33,6 +33,8 @@
       dailyQuote: { text: '', author: '', date: '', source: '', custom: false },
       quoteFavorites: [],
       reminders: [],
+      /* Calendar view state: last view, focused date and layer toggles. */
+      calendar: { view: 'today', date: '', layers: { journals: true, streak: true, tasks: true, routines: true, challenges: true, weekly: true, reminders: true, google: false } },
       quickLinks: [],
       shortcutCategories: [],
       journals: [],

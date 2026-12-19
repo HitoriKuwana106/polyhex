@@ -230,8 +230,17 @@ await page.evaluate(() => {
   PH.store.commit();
   PH.go('calendar');
 });
-await page.waitForSelector('[data-routine-history]', { timeout: 30000 });
+await page.waitForSelector('.cal-views', { timeout: 30000 });
 const yesterday = await page.evaluate(() => PH.util.addDays(PH.util.todayKey(), -1));
+/* The calendar opens on Today; the day cells live in Monthly. */
+await page.evaluate((key) => {
+  const cal = PH.cal.state();
+  cal.view = 'monthly';
+  cal.date = key;
+  PH.store.commit();
+  PH.cal.repaint();
+}, yesterday);
+await page.waitForSelector(`[data-day="${yesterday}"]`, { timeout: 20000 });
 await page.click(`[data-day="${yesterday}"]`);
 await page.waitForTimeout(500);
 const dayModal = await page.locator('#modal-layer').innerText();
@@ -265,7 +274,12 @@ await page.screenshot({ path: path.join(artifacts, 'routine-history.png') });
 await page.click('#modal-layer button:has-text("Close")').catch(() => {});
 await page.click(`[data-day="${yesterday}"]`);
 await page.waitForTimeout(400);
-await page.click('#modal-layer [data-add-event]');
+/* From a month day: Open day → the floating Add pill → Reminder. */
+await page.click('#modal-layer button:has-text("Open day")');
+await page.waitForTimeout(400);
+await page.click('[data-cal-add]');
+await page.waitForTimeout(400);
+await page.click('#modal-layer [data-cal-add-reminder]');
 await page.waitForTimeout(400);
 const reminder = await page.evaluate(() => ({
   form: !!document.querySelector('#rem-title'),

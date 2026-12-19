@@ -129,6 +129,8 @@ try {
       '---\ntitle: "A day"\ndate: 2026-11-20\nmoods:\n  - label: "calm"\n    emoji: "•"\n    time: "10:00"\n---\n\nDear diary, this is the entry.\n\n![Handwritten page](<Journals/assets/2026-11-20-page.jpg>)\n');
   });
   await browser.evaluate(() => { location.hash = '#/calendar'; });
+  await browser.waitFor('.cal-views', 60000);
+  await browser.evaluate(() => { PH.cal.state().view = 'monthly'; PH.cal.state().date = '2026-11-20'; PH.store.commit(); PH.cal.repaint(); });
   await browser.waitFor('!!document.querySelector(\'.cal-cell[data-day="2026-11-20"]\')', 60000);
   await new Promise((r) => setTimeout(r, 1500));
   report('calendar cell 2026-11-20', JSON.stringify(await browser.evaluate(() => document.querySelector('.cal-cell[data-day="2026-11-20"]').innerText.replace(/\n/g, ' | '))));

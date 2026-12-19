@@ -118,6 +118,14 @@ try {
   }));
 
   await page.evaluate(() => { location.hash = '#/calendar'; });
+  await page.waitForSelector('.cal-views', { timeout: 20000 });
+  await page.evaluate((key) => {
+    const cal = PH.cal.state();
+    cal.view = 'monthly';
+    cal.date = key;
+    PH.store.commit();
+    PH.cal.repaint();
+  }, today);
   await page.waitForSelector('.cal-cell[data-day="' + today + '"]', { timeout: 20000 });
   await page.waitForTimeout(1200);
   report('calendar today cell', await page.evaluate((key) => {
@@ -128,8 +136,8 @@ try {
   await page.evaluate((key) => { document.querySelector('.cal-cell[data-day="' + key + '"]').click(); }, today);
   await page.waitForTimeout(800);
   report('day modal journal row', await page.evaluate(() => {
-    const row = document.querySelector('.kv [data-journal-state]') || document.querySelector('.kv');
-    return row ? row.innerText.trim() : 'no row';
+    const row = document.querySelector('[data-journal-state]');
+    return row ? row.innerText.replace(/\n/g, ' ').trim() : 'no row';
   }));
   await page.screenshot({ path: path.join(shots, 'day-modal.png'), fullPage: false });
 
